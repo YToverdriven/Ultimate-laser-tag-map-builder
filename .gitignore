@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.DS_Store
+Thumbs.db
+maps/*.ltmap.json
+maps/*.json
+!maps/sample_*.ltmap.json

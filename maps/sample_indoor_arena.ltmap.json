@@ -1,0 +1,398 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sample_indoor_arena",
+  "name": "Sample Indoor Arena (Multi-Level)",
+  "description": "Measurement-based 40' x 30' 2-level indoor map with no GPS required.",
+  "map_kind": "indoor_only",
+  "display_unit": "ft",
+  "default_environment": "indoor",
+  "created_at": "2026-12-16T23:37:11.410185+00:00",
+  "updated_at": "2026-12-16T23:37:11.410185+00:00",
+  "geo": null,
+  "zones": [],
+  "buildings": [
+    {
+      "id": "bldg_indoor_main",
+      "name": "Indoor Warehouse Arena",
+      "footprint_gps": [],
+      "footprint_local": [
+        {
+          "x_m": -6.096,
+          "y_m": -4.572
+        },
+        {
+          "x_m": 6.096,
+          "y_m": -4.572
+        },
+        {
+          "x_m": 6.096,
+          "y_m": 4.572
+        },
+        {
+          "x_m": -6.096,
+          "y_m": 4.572
+        }
+      ],
+      "origin_gps": null,
+      "rotation_deg": 0.0,
+      "has_interior": true,
+      "default_policy": "allowed",
+      "color": "#38bdf8",
+      "notes": "",
+      "floors": [
+        {
+          "id": "1F",
+          "name": "Main Arena (1F)",
+          "level_index": 0,
+          "elevation_m": 0.0,
+          "ceiling_height_m": 2.7432,
+          "default_environment": "indoor",
+          "walls": [
+            {
+              "id": "wall_4d9de902",
+              "start": {
+                "x_m": -6.096,
+                "y_m": -4.572
+              },
+              "end": {
+                "x_m": 6.096,
+                "y_m": -4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_2b5a90ea",
+              "start": {
+                "x_m": 6.096,
+                "y_m": -4.572
+              },
+              "end": {
+                "x_m": 6.096,
+                "y_m": 4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_e4ec50a8",
+              "start": {
+                "x_m": 6.096,
+                "y_m": 4.572
+              },
+              "end": {
+                "x_m": -6.096,
+                "y_m": 4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_d0721a7d",
+              "start": {
+                "x_m": -6.096,
+                "y_m": 4.572
+              },
+              "end": {
+                "x_m": -6.096,
+                "y_m": -4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_arena_mid",
+              "start": {
+                "x_m": 0.0,
+                "y_m": -4.572
+              },
+              "end": {
+                "x_m": 0.0,
+                "y_m": 4.572
+              },
+              "thickness_m": 0.18,
+              "wall_type": "interior",
+              "source": "manual",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            }
+          ],
+          "doors": [
+            {
+              "id": "door_arena_center",
+              "wall_id": "wall_arena_mid",
+              "offset_ratio": 0.5,
+              "width_m": 1.5,
+              "door_type": "archway",
+              "label": "Center Breach",
+              "is_open": true
+            }
+          ],
+          "stairs": [
+            {
+              "id": "stair_arena_1f",
+              "position": {
+                "x_m": -4.5,
+                "y_m": 3.0
+              },
+              "width_m": 1.2,
+              "length_m": 3.0,
+              "rotation_deg": 0.0,
+              "stair_type": "stairs",
+              "target_floor_id": "2F",
+              "label": "Catwalk Stairs"
+            }
+          ],
+          "rooms": [
+            {
+              "id": "room_west_bay",
+              "zone_id": "west_bay",
+              "name": "West Bay",
+              "polygon": [
+                {
+                  "x_m": -6.096,
+                  "y_m": -4.572
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": -4.572
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 4.572
+                },
+                {
+                  "x_m": -6.096,
+                  "y_m": 4.572
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_large",
+              "allowed_by_default": true,
+              "color": "#38bdf8",
+              "notes": ""
+            },
+            {
+              "id": "room_east_bay",
+              "zone_id": "east_bay",
+              "name": "East Bay",
+              "polygon": [
+                {
+                  "x_m": 0.0,
+                  "y_m": -4.572
+                },
+                {
+                  "x_m": 6.096,
+                  "y_m": -4.572
+                },
+                {
+                  "x_m": 6.096,
+                  "y_m": 4.572
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 4.572
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_large",
+              "allowed_by_default": true,
+              "color": "#a78bfa",
+              "notes": ""
+            }
+          ]
+        },
+        {
+          "id": "2F",
+          "name": "Upper Mezzanine (2F)",
+          "level_index": 1,
+          "elevation_m": 3.2,
+          "ceiling_height_m": 2.7432,
+          "default_environment": "indoor",
+          "walls": [
+            {
+              "id": "wall_7ac24062",
+              "start": {
+                "x_m": -6.096,
+                "y_m": -4.572
+              },
+              "end": {
+                "x_m": 6.096,
+                "y_m": -4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_41f3b3a6",
+              "start": {
+                "x_m": 6.096,
+                "y_m": -4.572
+              },
+              "end": {
+                "x_m": 6.096,
+                "y_m": 4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_988cf537",
+              "start": {
+                "x_m": 6.096,
+                "y_m": 4.572
+              },
+              "end": {
+                "x_m": -6.096,
+                "y_m": 4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_b629c353",
+              "start": {
+                "x_m": -6.096,
+                "y_m": 4.572
+              },
+              "end": {
+                "x_m": -6.096,
+                "y_m": -4.572
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            }
+          ],
+          "doors": [],
+          "stairs": [
+            {
+              "id": "stair_arena_2f",
+              "position": {
+                "x_m": -4.5,
+                "y_m": 3.0
+              },
+              "width_m": 1.2,
+              "length_m": 3.0,
+              "rotation_deg": 0.0,
+              "stair_type": "stairs",
+              "target_floor_id": "1F",
+              "label": "Down to Main Arena"
+            }
+          ],
+          "rooms": [
+            {
+              "id": "room_mezzanine",
+              "zone_id": "mezzanine",
+              "name": "Mezzanine Catwalk",
+              "polygon": [
+                {
+                  "x_m": -6.096,
+                  "y_m": -4.572
+                },
+                {
+                  "x_m": 6.096,
+                  "y_m": -4.572
+                },
+                {
+                  "x_m": 6.096,
+                  "y_m": 4.572
+                },
+                {
+                  "x_m": -6.096,
+                  "y_m": 4.572
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_large",
+              "allowed_by_default": true,
+              "color": "#34d399",
+              "notes": ""
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "id": "preset_arena_full",
+      "name": "Full 2-Level Arena (6\u201320 Players)",
+      "description": "",
+      "min_players": 6,
+      "max_players": 20,
+      "boundary_polygon_gps": [],
+      "boundary_polygon_local": [],
+      "building_policies": {
+        "bldg_indoor_main": "allowed"
+      },
+      "blocked_floor_keys": [],
+      "blocked_room_keys": [],
+      "allowed_room_keys": [],
+      "dynamic_oob_zones": [],
+      "oob_warning_buffer_m": 2.0
+    },
+    {
+      "id": "preset_arena_1f",
+      "name": "1st Floor Only (2\u20138 Players)",
+      "description": "",
+      "min_players": 2,
+      "max_players": 8,
+      "boundary_polygon_gps": [],
+      "boundary_polygon_local": [],
+      "building_policies": {
+        "bldg_indoor_main": "allowed"
+      },
+      "blocked_floor_keys": [
+        "bldg_indoor_main:2F"
+      ],
+      "blocked_room_keys": [],
+      "allowed_room_keys": [],
+      "dynamic_oob_zones": [],
+      "oob_warning_buffer_m": 2.0
+    }
+  ],
+  "active_preset_id": "preset_arena_full",
+  "metadata": {}
+}

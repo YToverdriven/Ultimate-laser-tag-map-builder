@@ -1,0 +1,715 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sample_neighborhood_hybrid",
+  "name": "Sample Neighborhood (Hybrid GPS + Indoor)",
+  "description": "Example outdoor neighborhood with a 2-story mapped house, an exterior-only neighbor house, and presets.",
+  "map_kind": "hybrid",
+  "display_unit": "ft",
+  "default_environment": "outdoor",
+  "created_at": "2026-12-16T23:37:11.408178+00:00",
+  "updated_at": "2026-12-16T23:37:11.408178+00:00",
+  "geo": {
+    "center": {
+      "lat": 30.3075,
+      "lng": -97.752
+    },
+    "default_zoom": 19,
+    "bounds": null,
+    "offline_overlay": null
+  },
+  "zones": [
+    {
+      "id": "gzone_play_main",
+      "zone_id": "neighborhood_yard",
+      "name": "Neighborhood Playable Area",
+      "zone_kind": "playable_area",
+      "environment": "outdoor",
+      "audio_profile": "outdoor_open",
+      "polygon_gps": [
+        {
+          "lat": 30.30782,
+          "lng": -97.75248
+        },
+        {
+          "lat": 30.30782,
+          "lng": -97.75152
+        },
+        {
+          "lat": 30.30718,
+          "lng": -97.75152
+        },
+        {
+          "lat": 30.30718,
+          "lng": -97.75248
+        }
+      ],
+      "polygon_local": [],
+      "building_id": null,
+      "floor_id": null,
+      "color": "#22c55e",
+      "alert_message": "Out of bounds! Return to the playable area.",
+      "notes": ""
+    },
+    {
+      "id": "gzone_street_oob",
+      "zone_id": "south_street_oob",
+      "name": "Street (No Crossing)",
+      "zone_kind": "out_of_bounds",
+      "environment": "outdoor",
+      "audio_profile": "outdoor_open",
+      "polygon_gps": [
+        {
+          "lat": 30.30725,
+          "lng": -97.75248
+        },
+        {
+          "lat": 30.30725,
+          "lng": -97.75152
+        },
+        {
+          "lat": 30.30718,
+          "lng": -97.75152
+        },
+        {
+          "lat": 30.30718,
+          "lng": -97.75248
+        }
+      ],
+      "polygon_local": [],
+      "building_id": null,
+      "floor_id": null,
+      "color": "#ef4444",
+      "alert_message": "Out of bounds! Stay off the street.",
+      "notes": ""
+    }
+  ],
+  "buildings": [
+    {
+      "id": "bldg_host_house",
+      "name": "Host House (Interior Mapped)",
+      "footprint_gps": [
+        {
+          "lat": 30.30764,
+          "lng": -97.75226
+        },
+        {
+          "lat": 30.30764,
+          "lng": -97.75206
+        },
+        {
+          "lat": 30.30749,
+          "lng": -97.75206
+        },
+        {
+          "lat": 30.30749,
+          "lng": -97.75226
+        }
+      ],
+      "footprint_local": [
+        {
+          "x_m": -9.6106,
+          "y_m": 8.349
+        },
+        {
+          "x_m": 9.6106,
+          "y_m": 8.349
+        },
+        {
+          "x_m": 9.6106,
+          "y_m": -8.349
+        },
+        {
+          "x_m": -9.6106,
+          "y_m": -8.349
+        }
+      ],
+      "origin_gps": {
+        "lat": 30.307565,
+        "lng": -97.75216
+      },
+      "rotation_deg": 0.0,
+      "has_interior": true,
+      "default_policy": "allowed",
+      "color": "#38bdf8",
+      "notes": "2-floor interior mapped. Master bedroom restricted by default.",
+      "floors": [
+        {
+          "id": "1F",
+          "name": "1st Floor",
+          "level_index": 0,
+          "elevation_m": 0.0,
+          "ceiling_height_m": 2.7432,
+          "default_environment": "indoor",
+          "walls": [
+            {
+              "id": "wall_8b9c9043",
+              "start": {
+                "x_m": -9.6106,
+                "y_m": 8.349
+              },
+              "end": {
+                "x_m": 9.6106,
+                "y_m": 8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_5ce998c7",
+              "start": {
+                "x_m": 9.6106,
+                "y_m": 8.349
+              },
+              "end": {
+                "x_m": 9.6106,
+                "y_m": -8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_81b6bfd6",
+              "start": {
+                "x_m": 9.6106,
+                "y_m": -8.349
+              },
+              "end": {
+                "x_m": -9.6106,
+                "y_m": -8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_d5fcc543",
+              "start": {
+                "x_m": -9.6106,
+                "y_m": -8.349
+              },
+              "end": {
+                "x_m": -9.6106,
+                "y_m": 8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_host_1f_div_v",
+              "start": {
+                "x_m": 0.0,
+                "y_m": -8.349
+              },
+              "end": {
+                "x_m": 0.0,
+                "y_m": 8.349
+              },
+              "thickness_m": 0.15,
+              "wall_type": "interior",
+              "source": "manual",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_host_1f_div_h",
+              "start": {
+                "x_m": -9.6106,
+                "y_m": 0.0
+              },
+              "end": {
+                "x_m": 0.0,
+                "y_m": 0.0
+              },
+              "thickness_m": 0.15,
+              "wall_type": "interior",
+              "source": "manual",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            }
+          ],
+          "doors": [
+            {
+              "id": "door_front",
+              "wall_id": "wall_81b6bfd6",
+              "offset_ratio": 0.5,
+              "width_m": 1.0,
+              "door_type": "exterior_entry",
+              "label": "Front Door",
+              "is_open": true
+            },
+            {
+              "id": "door_back",
+              "wall_id": "wall_8b9c9043",
+              "offset_ratio": 0.65,
+              "width_m": 1.0,
+              "door_type": "exterior_entry",
+              "label": "Back Patio Door",
+              "is_open": true
+            },
+            {
+              "id": "door_hall",
+              "wall_id": "wall_host_1f_div_v",
+              "offset_ratio": 0.35,
+              "width_m": 0.9144,
+              "door_type": "interior",
+              "label": "Living-Kitchen Door",
+              "is_open": true
+            }
+          ],
+          "stairs": [
+            {
+              "id": "stair_main_1f",
+              "position": {
+                "x_m": 1.8,
+                "y_m": 0.0
+              },
+              "width_m": 1.1,
+              "length_m": 2.8,
+              "rotation_deg": 0.0,
+              "stair_type": "stairs",
+              "target_floor_id": "2F",
+              "label": "Main Stairs Up"
+            }
+          ],
+          "rooms": [
+            {
+              "id": "room_living",
+              "zone_id": "host_living_room",
+              "name": "Living Room",
+              "polygon": [
+                {
+                  "x_m": -9.6106,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 0.0
+                },
+                {
+                  "x_m": -9.6106,
+                  "y_m": 0.0
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_room",
+              "allowed_by_default": true,
+              "color": "#38bdf8",
+              "notes": ""
+            },
+            {
+              "id": "room_kitchen",
+              "zone_id": "host_kitchen",
+              "name": "Kitchen",
+              "polygon": [
+                {
+                  "x_m": -9.6106,
+                  "y_m": 0.0
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 0.0
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 8.349
+                },
+                {
+                  "x_m": -9.6106,
+                  "y_m": 8.349
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_room",
+              "allowed_by_default": true,
+              "color": "#a78bfa",
+              "notes": ""
+            },
+            {
+              "id": "room_garage",
+              "zone_id": "host_garage",
+              "name": "Garage / Den",
+              "polygon": [
+                {
+                  "x_m": 0.0,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 9.6106,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 9.6106,
+                  "y_m": 8.349
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 8.349
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_large",
+              "allowed_by_default": true,
+              "color": "#f59e0b",
+              "notes": ""
+            }
+          ]
+        },
+        {
+          "id": "2F",
+          "name": "2nd Floor",
+          "level_index": 1,
+          "elevation_m": 3.0,
+          "ceiling_height_m": 2.7432,
+          "default_environment": "indoor",
+          "walls": [
+            {
+              "id": "wall_d01fe0cc",
+              "start": {
+                "x_m": -9.6106,
+                "y_m": 8.349
+              },
+              "end": {
+                "x_m": 9.6106,
+                "y_m": 8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_09e6a627",
+              "start": {
+                "x_m": 9.6106,
+                "y_m": 8.349
+              },
+              "end": {
+                "x_m": 9.6106,
+                "y_m": -8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_a6315459",
+              "start": {
+                "x_m": 9.6106,
+                "y_m": -8.349
+              },
+              "end": {
+                "x_m": -9.6106,
+                "y_m": -8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_5292e97f",
+              "start": {
+                "x_m": -9.6106,
+                "y_m": -8.349
+              },
+              "end": {
+                "x_m": -9.6106,
+                "y_m": 8.349
+              },
+              "thickness_m": 0.2,
+              "wall_type": "exterior",
+              "source": "footprint",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            },
+            {
+              "id": "wall_host_2f_div",
+              "start": {
+                "x_m": 0.0,
+                "y_m": -8.349
+              },
+              "end": {
+                "x_m": 0.0,
+                "y_m": 8.349
+              },
+              "thickness_m": 0.15,
+              "wall_type": "interior",
+              "source": "manual",
+              "label": "",
+              "blocks_movement": true,
+              "blocks_ir": true,
+              "confidence": null
+            }
+          ],
+          "doors": [
+            {
+              "id": "door_2f_hall",
+              "wall_id": "wall_host_2f_div",
+              "offset_ratio": 0.5,
+              "width_m": 0.9144,
+              "door_type": "interior",
+              "label": "Upstairs Hall Door",
+              "is_open": true
+            }
+          ],
+          "stairs": [
+            {
+              "id": "stair_main_2f",
+              "position": {
+                "x_m": 1.8,
+                "y_m": 0.0
+              },
+              "width_m": 1.1,
+              "length_m": 2.8,
+              "rotation_deg": 0.0,
+              "stair_type": "stairs",
+              "target_floor_id": "1F",
+              "label": "Main Stairs Down"
+            }
+          ],
+          "rooms": [
+            {
+              "id": "room_master_bed",
+              "zone_id": "host_master_bedroom",
+              "name": "Master Bedroom (Keep Off-Limits)",
+              "polygon": [
+                {
+                  "x_m": -9.6106,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 8.349
+                },
+                {
+                  "x_m": -9.6106,
+                  "y_m": 8.349
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_room",
+              "allowed_by_default": false,
+              "color": "#fb7185",
+              "notes": ""
+            },
+            {
+              "id": "room_game_loft",
+              "zone_id": "host_game_loft",
+              "name": "Upstairs Game Loft",
+              "polygon": [
+                {
+                  "x_m": 0.0,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 9.6106,
+                  "y_m": -8.349
+                },
+                {
+                  "x_m": 9.6106,
+                  "y_m": 8.349
+                },
+                {
+                  "x_m": 0.0,
+                  "y_m": 8.349
+                }
+              ],
+              "environment": "indoor",
+              "audio_profile": "indoor_room",
+              "allowed_by_default": true,
+              "color": "#34d399",
+              "notes": ""
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bldg_neighbor_house",
+      "name": "Neighbor's House (Yard Only)",
+      "footprint_gps": [
+        {
+          "lat": 30.30764,
+          "lng": -97.75188
+        },
+        {
+          "lat": 30.30764,
+          "lng": -97.75166
+        },
+        {
+          "lat": 30.30748,
+          "lng": -97.75166
+        },
+        {
+          "lat": 30.30748,
+          "lng": -97.75188
+        }
+      ],
+      "footprint_local": [
+        {
+          "x_m": -10.5716,
+          "y_m": 8.9056
+        },
+        {
+          "x_m": 10.5716,
+          "y_m": 8.9056
+        },
+        {
+          "x_m": 10.5716,
+          "y_m": -8.9056
+        },
+        {
+          "x_m": -10.5716,
+          "y_m": -8.9056
+        }
+      ],
+      "origin_gps": {
+        "lat": 30.30756,
+        "lng": -97.75177
+      },
+      "rotation_deg": 0.0,
+      "has_interior": false,
+      "default_policy": "exterior_only",
+      "color": "#f59e0b",
+      "notes": "Neighbor lets us play around their yard, but inside the house is off-limits.",
+      "floors": []
+    }
+  ],
+  "presets": [
+    {
+      "id": "preset_full_block",
+      "name": "Full Block (8\u201316 Players)",
+      "description": "Both yards + Host House (Master Bedroom closed). Neighbor house interior OOB.",
+      "min_players": 8,
+      "max_players": 16,
+      "boundary_polygon_gps": [],
+      "boundary_polygon_local": [],
+      "building_policies": {
+        "bldg_host_house": "allowed",
+        "bldg_neighbor_house": "exterior_only"
+      },
+      "blocked_floor_keys": [],
+      "blocked_room_keys": [
+        "bldg_host_house:2F:room_master_bed"
+      ],
+      "allowed_room_keys": [],
+      "dynamic_oob_zones": [
+        {
+          "id": "gzone_garden_oob",
+          "zone_id": "neighbor_garden",
+          "name": "Neighbor's Vegetable Garden",
+          "zone_kind": "out_of_bounds",
+          "environment": "outdoor",
+          "audio_profile": "outdoor_open",
+          "polygon_gps": [
+            {
+              "lat": 30.30778,
+              "lng": -97.75184
+            },
+            {
+              "lat": 30.30778,
+              "lng": -97.75168
+            },
+            {
+              "lat": 30.30768,
+              "lng": -97.75168
+            },
+            {
+              "lat": 30.30768,
+              "lng": -97.75184
+            }
+          ],
+          "polygon_local": [],
+          "building_id": null,
+          "floor_id": null,
+          "color": "#f97316",
+          "alert_message": "Out of bounds! Keep out of the vegetable garden.",
+          "notes": ""
+        }
+      ],
+      "oob_warning_buffer_m": 2.0
+    },
+    {
+      "id": "preset_host_only",
+      "name": "Host Yard + 1F Only (2\u20138 Players)",
+      "description": "Tighter play boundary around Host House; 2nd Floor closed.",
+      "min_players": 2,
+      "max_players": 8,
+      "boundary_polygon_gps": [
+        {
+          "lat": 30.30778,
+          "lng": -97.75242
+        },
+        {
+          "lat": 30.30778,
+          "lng": -97.75194
+        },
+        {
+          "lat": 30.3073,
+          "lng": -97.75194
+        },
+        {
+          "lat": 30.3073,
+          "lng": -97.75242
+        }
+      ],
+      "boundary_polygon_local": [],
+      "building_policies": {
+        "bldg_host_house": "allowed",
+        "bldg_neighbor_house": "out_of_bounds"
+      },
+      "blocked_floor_keys": [
+        "bldg_host_house:2F"
+      ],
+      "blocked_room_keys": [],
+      "allowed_room_keys": [],
+      "dynamic_oob_zones": [],
+      "oob_warning_buffer_m": 1.8
+    }
+  ],
+  "active_preset_id": "preset_full_block",
+  "metadata": {}
+}

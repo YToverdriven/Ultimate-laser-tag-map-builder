@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ultimate Laser Tag — Map Builder</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-group">
+        <span class="brand-title">LT Map Builder</span>
+        <select id="mapSelect" class="select-compact" title="Switch saved map"></select>
+        <button id="btnNewMap" class="btn btn-primary btn-sm" title="Create new Hybrid GPS or Indoor-Only map">
+          <span data-icon="plus"></span> New Map
+        </button>
+      </div>
+
+      <div class="topbar-group view-tabs" id="viewTabs">
+        <button id="tabSatellite" class="tab-btn active" title="Satellite GPS & Area Lasso View">
+          <span data-icon="globe"></span> Satellite &amp; Areas
+        </button>
+        <button id="tabFloorplan" class="tab-btn" title="Focused Multi-Level Building Floor Plan Editor">
+          <span data-icon="floorplan"></span> Floor Plan
+        </button>
+      </div>
+
+      <div class="topbar-group">
+        <div class="segmented" title="Toggle display units">
+          <button id="unitFt" class="seg-btn active">ft / in</button>
+          <button id="unitM" class="seg-btn">m</button>
+        </div>
+        <button id="btnUndo" class="btn btn-icon" title="Undo (Ctrl+Z)" disabled><span data-icon="undo"></span></button>
+        <button id="btnRedo" class="btn btn-icon" title="Redo (Ctrl+Y)" disabled><span data-icon="redo"></span></button>
+        <button id="btnSave" class="btn btn-accent btn-sm" title="Save map to local library (Ctrl+S)">
+          <span data-icon="save"></span> <span id="saveLabel">Save</span>
+        </button>
+        <button id="btnImportJson" class="btn btn-sm" title="Import .ltmap.json file">
+          <span data-icon="importIcon"></span> Import
+        </button>
+        <button id="btnExportMaster" class="btn btn-sm" title="Export versioned JSON bundle for Laser Tag Master">
+          <span data-icon="exportIcon"></span> Export
+        </button>
+        <input id="fileImportJson" type="file" accept=".json,.ltmap.json" hidden />
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Icon Tool Rail -->
+      <aside class="tool-rail" id="toolRail" aria-label="Editor tools"></aside>
+
+      <!-- Center Viewport (Satellite OR Floor Plan) -->
+      <main class="viewport-area">
+        <!-- Satellite Sub-Bar -->
+        <div class="subbar" id="satelliteSubbar">
+          <form id="geocodeForm" class="search-form">
+            <span data-icon="search"></span>
+            <input id="geocodeInput" type="text" placeholder="Search address or paste lat, lng..." autocomplete="off" />
+            <button type="submit" class="btn btn-sm">Go</button>
+          </form>
+          <div id="geocodeResults" class="geocode-results hidden"></div>
+
+          <div class="subbar-right">
+            <select id="basemapSelect" class="select-compact" title="Map imagery source (no API key required)">
+              <option value="esri_sat">Esri Satellite</option>
+              <option value="esri_hybrid">Satellite + Labels</option>
+              <option value="osm">Street Map (OSM)</option>
+              <option value="offline_only">Offline Image Only</option>
+            </select>
+            <label class="inline-label">
+              Preset:
+              <select id="activePresetSelect" class="select-compact" title="Active boundary & OOB preset"></select>
+            </label>
+            <button id="btnFitSatellite" class="btn btn-sm" title="Fit map to all zones and buildings">
+              <span data-icon="fit"></span> Fit
+            </button>
+          </div>
+        </div>
+
+        <!-- Floor Plan Sub-Bar -->
+        <div class="subbar hidden" id="floorplanSubbar">
+          <div class="subbar-left">
+            <button id="btnBackToSat" class="btn btn-sm" title="Return to Satellite & Areas view">← Satellite</button>
+            <select id="floorBuildingSelect" class="select-compact" title="Select building"></select>
+            <div class="floor-tabs" id="floorTabs"></div>
+            <button id="btnAddFloor" class="btn btn-sm" title="Add floor level (e.g. B1, 2F, Roof)">+ Level</button>
+          </div>
+          <div class="subbar-right">
+            <button id="btnTraceFootprint" class="btn btn-sm" title="Generate editable exterior walls along building footprint">Trace Footprint</button>
+            <button id="btnOnionSkin" class="btn btn-sm active" title="Show ghost outline of adjacent floor">
+              <span data-icon="onion"></span> Ghost
+            </button>
+            <label class="inline-label" title="Grid snap spacing">
+              Snap:
+              <select id="gridSnapSelect" class="select-compact">
+                <option value="0">Off</option>
+                <option value="0.1524">6 in / 0.15m</option>
+                <option value="0.3048" selected>1 ft / 0.3m</option>
+                <option value="0.6096">2 ft / 0.6m</option>
+                <option value="1.0">1 m / 3.3ft</option>
+              </select>
+            </label>
+            <button id="btnImportLidar" class="btn btn-sm" title="Import smartphone LiDAR wireframe walls">
+              <span data-icon="lidar"></span> LiDAR
+            </button>
+            <button id="btnFitFloor" class="btn btn-sm" title="Fit floor plan to screen">
+              <span data-icon="fit"></span> Fit
+            </button>
+          </div>
+        </div>
+
+        <!-- Interactive Canvas / Map Container -->
+        <div class="stage-wrap">
+          <div id="satelliteMap" class="stage-pane"></div>
+          <canvas id="floorCanvas" class="stage-pane hidden"></canvas>
+
+          <!-- Contextual Floating Hint / Exact Measurement Bar -->
+          <div id="canvasOverlayBar" class="floating-bar hidden"></div>
+          <div id="statusToast" class="toast hidden"></div>
+        </div>
+
+        <!-- Bottom Status Bar -->
+        <footer class="statusbar">
+          <span id="statusToolHint">Select tool ready.</span>
+          <span id="statusCoords">—</span>
+        </footer>
+      </main>
+
+      <!-- Right Inspector / Presets / Layers / Tester Panel -->
+      <aside class="side-panel">
+        <div class="side-tabs">
+          <button class="side-tab active" data-side-tab="inspector">Inspector</button>
+          <button class="side-tab" data-side-tab="presets">Presets</button>
+          <button class="side-tab" data-side-tab="layers">Layers</button>
+          <button class="side-tab" data-side-tab="tester">Test</button>
+        </div>
+        <div id="sidePanelBody" class="side-body"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal: New Map -->
+  <div id="modalNewMap" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Create New Map</h3>
+      <div class="field">
+        <label>Map Name</label>
+        <input id="newMapName" type="text" placeholder="e.g. Oak Street Neighborhood" />
+      </div>
+      <div class="field">
+        <label>Map Type</label>
+        <select id="newMapKind">
+          <option value="hybrid">Hybrid Outdoor + Indoor (Satellite GPS + Lasso Buildings)</option>
+          <option value="indoor_only">Entirely Indoor (Measurement Floor Plan Creator, Multi-Level)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Description (optional)</label>
+        <input id="newMapDesc" type="text" placeholder="Notes about the play area or venue..." />
+      </div>
+      <div class="modal-actions">
+        <button id="btnCancelNewMap" class="btn">Cancel</button>
+        <button id="btnConfirmNewMap" class="btn btn-primary">Create Map</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Offline Satellite Screenshot / Aerial Image Calibration -->
+  <div id="modalOfflineImage" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Offline Satellite / Aerial Image Overlay</h3>
+      <p class="muted">Upload a screenshot or drone photo to map offline without live satellite tiles. Set GPS corners (or use the current map viewport bounds automatically).</p>
+      <div class="field">
+        <label>Image File (PNG / JPG / WebP)</label>
+        <input id="offlineImgFile" type="file" accept="image/*" />
+      </div>
+      <div class="field-row">
+        <div class="field"><label>North Lat</label><input id="offlineNorth" type="number" step="0.00001" /></div>
+        <div class="field"><label>South Lat</label><input id="offlineSouth" type="number" step="0.00001" /></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>West Lng</label><input id="offlineWest" type="number" step="0.00001" /></div>
+        <div class="field"><label>East Lng</label><input id="offlineEast" type="number" step="0.00001" /></div>
+      </div>
+      <div class="field">
+        <label>Opacity (<span id="offlineOpacityVal">85%</span>)</label>
+        <input id="offlineOpacity" type="range" min="10" max="100" value="85" />
+      </div>
+      <div class="modal-actions">
+        <button id="btnUseViewportBounds" class="btn btn-sm">Fill Current View Bounds</button>
+        <button id="btnRemoveOfflineImg" class="btn btn-danger btn-sm">Remove Overlay</button>
+        <span class="spacer"></span>
+        <button id="btnCancelOfflineImg" class="btn">Cancel</button>
+        <button id="btnApplyOfflineImg" class="btn btn-primary">Apply Overlay</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Smartphone LiDAR Wireframe Import -->
+  <div id="modalLidar" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <h3>Import Smartphone LiDAR Wireframe Scan</h3>
+      <p class="muted">Converts scanned wall segments into standard editable walls (<code>source: "lidar_scan"</code>) so you can drag, snap, and fix scanner drift identically to hand-drawn walls.</p>
+      <div class="field-row">
+        <div class="field">
+          <label>Input Units</label>
+          <select id="lidarUnit">
+            <option value="m">Meters (ARKit / ARCore default)</option>
+            <option value="ft">Feet</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Rotation (°)</label>
+          <input id="lidarRotation" type="number" step="1" value="0" />
+        </div>
+        <div class="field">
+          <label>Snap Corners (m)</label>
+          <input id="lidarSnapEndpoints" type="number" step="0.05" value="0.18" />
+        </div>
+        <div class="field">
+          <label>Auto-Square (°)</label>
+          <input id="lidarSnapOrtho" type="number" step="1" value="6" />
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Offset X (m)</label>
+          <input id="lidarOffsetX" type="number" step="0.1" value="0" />
+        </div>
+        <div class="field">
+          <label>Offset Y (m)</label>
+          <input id="lidarOffsetY" type="number" step="0.1" value="0" />
+        </div>
+        <div class="field checkbox-field">
+          <label><input id="lidarReplace" type="checkbox" checked /> Replace previous LiDAR walls on this floor</label>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-header">
+          <label>Wireframe JSON (<code>walls: [{start:{x_m,y_m}, end:{x_m,y_m}}]</code>)</label>
+          <button id="btnLoadDemoLidar" class="btn btn-sm" type="button">Load Demo Scan</button>
+        </div>
+        <textarea id="lidarJsonInput" rows="8" spellcheck="false"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button id="btnCancelLidar" class="btn">Cancel</button>
+        <button id="btnConfirmLidar" class="btn btn-primary">Import Editable Walls</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/vendor/leaflet.js"></script>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
