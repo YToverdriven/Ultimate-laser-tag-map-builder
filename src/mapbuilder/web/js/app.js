@@ -76,8 +76,8 @@ function showToast(msg, isError = false) {
 
 function getActivePreset() {
   const doc = state.doc;
-  if (!doc?.presets?.length) return null;
-  return doc.presets.find((p) => p.id === doc.active_preset_id) || doc.presets[0];
+  if (!doc?.active_preset_id || !doc?.presets?.length) return null;
+  return doc.presets.find((p) => p.id === doc.active_preset_id) || null;
 }
 
 function getActiveBuilding() {
@@ -242,7 +242,9 @@ function openBuildingFloorPlan(buildingId) {
 
 function renderToolRail() {
   const rail = $('toolRail');
-  const tools = state.viewMode === 'satellite' ? SAT_TOOLS : FLOOR_TOOLS;
+  const hasActivePreset = Boolean(getActivePreset());
+  const rawTools = state.viewMode === 'satellite' ? SAT_TOOLS : FLOOR_TOOLS;
+  const tools = rawTools.filter((t) => !(t.id === 'lasso_preset_boundary' && !hasActivePreset));
   rail.innerHTML = tools
     .map((t) => {
       if (t.divider) return '<div class="tool-divider"></div>';
@@ -277,14 +279,18 @@ function renderHeaderAndSubbars() {
   $('unitFt').classList.toggle('active', doc.display_unit === 'ft');
   $('unitM').classList.toggle('active', doc.display_unit === 'm');
 
-  // Active preset dropdown on satellite subbar
-  $('activePresetSelect').innerHTML =
-    (doc.presets || [])
-      .map(
+  // Active preset dropdown on satellite subbar (hidden until presets exist)
+  const hasPresets = (doc.presets || []).length > 0;
+  $('activePresetWrap').classList.toggle('hidden', !hasPresets);
+  if (hasPresets) {
+    $('activePresetSelect').innerHTML = [
+      `<option value="" ${!doc.active_preset_id ? 'selected' : ''}>Base Map</option>`,
+      ...(doc.presets || []).map(
         (p) =>
           `<option value="${p.id}" ${p.id === doc.active_preset_id ? 'selected' : ''}>${p.name}</option>`
-      )
-      .join('') || '<option value="">(None)</option>';
+      ),
+    ].join('');
+  }
 
   // Floorplan building & floor tabs
   const bldg = getActiveBuilding();
@@ -316,6 +322,7 @@ function renderHeaderAndSubbars() {
 function renderAll() {
   if (!state.doc) return;
   renderHeaderAndSubbars();
+  renderToolRail();
 
   if (state.viewMode === 'satellite') {
     satView.render(state.doc, state.selected, state.doc.display_unit);
@@ -345,6 +352,7 @@ function renderAll() {
     },
     onSwitchSideTab: (tab) => switchSideTab(tab),
     onOpenBuilding: (bldgId) => openBuildingFloorPlan(bldgId),
+    onSaveMap: () => saveCurrentMap(false, true),
     onDeleteMap: () => deleteCurrentMap(),
     onAddPreset: () => addPreset(),
     onDuplicatePreset: () => duplicatePreset(),
@@ -399,19 +407,32 @@ async function openMap(mapId) {
     setViewMode('floorplan', true);
   } else {
     setViewMode('satellite', true);
+    if (doc.buildings.length === 0 && doc.zones.length === 0) {
+      $('geocodeInput')?.focus();
+    }
   }
 }
 
-async function saveCurrentMap(silent = false) {
+async function saveCurrentMap(silent = false, markSaved = true) {
   if (!state.doc) return;
   try {
+    const wasUnsaved = !state.doc.metadata?.has_been_saved;
+    if (markSaved) {
+      state.doc.metadata = { ...(state.doc.metadata || {}), has_been_saved: true };
+    }
     const saved = await api.saveMap(state.doc.id, state.doc);
     state.doc = saved;
     state.dirty = false;
     $('saveLabel').textContent = 'Save';
     state.maps = await api.listMaps();
     renderAll();
-    if (!silent) showToast('Map saved to local library.');
+    if (!silent) {
+      showToast(
+        wasUnsaved
+          ? 'Base map saved! You can now create Presets in the Presets tab.'
+          : 'Map saved to local library.'
+      );
+    }
   } catch (err) {
     showToast(`Save failed: ${err.message}`, true);
   }
@@ -435,7 +456,7 @@ async function evaluateTestLocation(query) {
   try {
     // Save quietly first if dirty so backend evaluates exact current geometry
     if (state.dirty) {
-      await saveCurrentMap(true);
+      await saveCurrentMap(true, false);
     }
     const preset = getActivePreset();
     const res = await api.evaluateLocation(state.doc.id, {
@@ -491,10 +512,10 @@ function duplicatePreset() {
 
 function deletePreset() {
   const cur = getActivePreset();
-  if (!cur || !state.doc || state.doc.presets.length <= 1) return;
+  if (!cur || !state.doc) return;
   snapshotHistory();
   state.doc.presets = state.doc.presets.filter((p) => p.id !== cur.id);
-  state.doc.active_preset_id = state.doc.presets[0].id;
+  state.doc.active_preset_id = state.doc.presets[0]?.id || null;
   markDirty(false);
 }
 
@@ -790,9 +811,14 @@ function bindUI() {
   });
 
   // New Map modal
+  $('newMapKind').addEventListener('change', (e) => {
+    $('newMapLocationField').classList.toggle('hidden', e.target.value !== 'hybrid');
+  });
   $('btnNewMap').addEventListener('click', () => {
     $('newMapName').value = '';
+    $('newMapLocation').value = '';
     $('newMapDesc').value = '';
+    $('newMapLocationField').classList.toggle('hidden', $('newMapKind').value !== 'hybrid');
     $('modalNewMap').classList.remove('hidden');
     $('newMapName').focus();
   });
@@ -801,16 +827,41 @@ function bindUI() {
     const name = $('newMapName').value.trim() || 'Untitled Map';
     const map_kind = $('newMapKind').value;
     const description = $('newMapDesc').value.trim();
+    const locQuery = $('newMapLocation').value.trim();
+
+    let center = null;
+    if (map_kind === 'hybrid') {
+      if (locQuery) {
+        const llMatch = locQuery.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+        if (llMatch) {
+          center = { lat: parseFloat(llMatch[1]), lng: parseFloat(llMatch[2]) };
+        } else {
+          try {
+            const matches = await api.geocode(locQuery);
+            if (matches.length > 0) {
+              center = { lat: matches[0].lat, lng: matches[0].lng };
+            }
+          } catch {
+            // fallback to current view or default
+          }
+        }
+      } else if (satView?.map) {
+        const c = satView.map.getCenter();
+        center = { lat: Number(c.lat.toFixed(7)), lng: Number(c.lng.toFixed(7)) };
+      }
+    }
+
     try {
       const created = await api.createMap({
         name,
         map_kind,
         description,
         display_unit: state.doc?.display_unit || 'ft',
+        center,
       });
       $('modalNewMap').classList.add('hidden');
       await loadMapLibrary(created.id);
-      showToast(`Created "${created.name}".`);
+      showToast(`Created "${created.name}". Draw buildings or OOB areas, then Save to create presets.`);
     } catch (err) {
       showToast(`Could not create map: ${err.message}`, true);
     }

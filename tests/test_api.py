@@ -41,7 +41,9 @@ def test_create_update_export_import_delete_map(tmp_path: Path):
     doc = created.json()
     map_id = doc["id"]
     assert doc["map_kind"] == "hybrid"
-    assert len(doc["presets"]) == 1
+    assert len(doc["presets"]) == 0
+    assert doc["active_preset_id"] is None
+    assert doc["metadata"].get("has_been_saved") is False
 
     # Add a building with GPS footprint and save
     doc["buildings"].append(

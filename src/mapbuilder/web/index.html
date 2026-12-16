@@ -71,7 +71,7 @@
               <option value="osm">Street Map (OSM)</option>
               <option value="offline_only">Offline Image Only</option>
             </select>
-            <label class="inline-label">
+            <label id="activePresetWrap" class="inline-label hidden">
               Preset:
               <select id="activePresetSelect" class="select-compact" title="Active boundary & OOB preset"></select>
             </label>
@@ -157,6 +157,10 @@
           <option value="hybrid">Hybrid Outdoor + Indoor (Satellite GPS + Lasso Buildings)</option>
           <option value="indoor_only">Entirely Indoor (Measurement Floor Plan Creator, Multi-Level)</option>
         </select>
+      </div>
+      <div class="field" id="newMapLocationField">
+        <label>Starting Address or Location (optional — or search on the map)</label>
+        <input id="newMapLocation" type="text" placeholder="e.g. 123 Main St, Austin TX or leave blank" />
       </div>
       <div class="field">
         <label>Description (optional)</label>

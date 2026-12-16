@@ -738,6 +738,59 @@ select:focus, input:focus, textarea:focus {
   box-shadow: none;
 }
 
+.leaflet-popup-content-wrapper {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+}
+
+.leaflet-popup-tip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.leaflet-popup-content {
+  margin: 10px 12px;
+  min-width: 210px;
+}
+
+.bldg-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bldg-menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bldg-menu-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: #fff;
+}
+
+.bldg-menu-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.bldg-menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bldg-menu-row {
+  display: flex;
+  gap: 6px;
+}
+
 /* Laptop compact responsiveness */
 @media (max-width: 1320px) {
   .side-panel { width: 286px; }

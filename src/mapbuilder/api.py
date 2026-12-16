@@ -164,11 +164,6 @@ def create_app(maps_dir: Path | None = None, seed_samples: bool = True) -> FastA
     @app.post("/api/maps", response_model=MapDocument, status_code=201)
     def create_map(req: CreateMapRequest) -> MapDocument:
         map_id = new_id("map")
-        default_preset = MapPreset(
-            id=new_id("preset"),
-            name="Standard Play",
-            description="Default playable configuration.",
-        )
 
         if req.map_kind == "indoor_only":
             main_bldg = Building(
@@ -187,7 +182,6 @@ def create_app(maps_dir: Path | None = None, seed_samples: bool = True) -> FastA
                     )
                 ],
             )
-            default_preset.building_policies[main_bldg.id] = "allowed"
             doc = MapDocument(
                 id=map_id,
                 name=req.name,
@@ -197,13 +191,14 @@ def create_app(maps_dir: Path | None = None, seed_samples: bool = True) -> FastA
                 default_environment="indoor",
                 geo=None,
                 buildings=[main_bldg],
-                presets=[default_preset],
-                active_preset_id=default_preset.id,
+                presets=[],
+                active_preset_id=None,
+                metadata={"has_been_saved": False},
             )
         else:
             geo = GeoReference(
-                center=req.center or LatLng(lat=30.2672, lng=-97.7431),
-                default_zoom=19,
+                center=req.center or LatLng(lat=39.8283, lng=-98.5795),
+                default_zoom=19 if req.center else 5,
             )
             doc = MapDocument(
                 id=map_id,
@@ -213,8 +208,9 @@ def create_app(maps_dir: Path | None = None, seed_samples: bool = True) -> FastA
                 display_unit=req.display_unit,
                 default_environment="outdoor",
                 geo=geo,
-                presets=[default_preset],
-                active_preset_id=default_preset.id,
+                presets=[],
+                active_preset_id=None,
+                metadata={"has_been_saved": False},
             )
 
         return storage.save_map(_normalize_document(doc))
@@ -256,6 +252,7 @@ def create_app(maps_dir: Path | None = None, seed_samples: bool = True) -> FastA
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"Invalid map JSON: {exc}") from exc
 
+        doc.metadata["has_been_saved"] = True
         # Avoid overwriting an existing map with the exact same ID unless intended;
         # generate a fresh ID if colliding with a sample or existing file.
         if storage.load_map(doc.id) is not None:

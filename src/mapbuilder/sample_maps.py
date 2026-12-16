@@ -371,6 +371,7 @@ def build_sample_neighborhood_map() -> MapDocument:
         buildings=[host_house, neighbor_house],
         presets=[preset_full, preset_small],
         active_preset_id=preset_full.id,
+        metadata={"has_been_saved": True},
     )
 
 
@@ -523,4 +524,5 @@ def build_sample_indoor_map() -> MapDocument:
         buildings=[arena_bldg],
         presets=[preset_all, preset_1f],
         active_preset_id=preset_all.id,
+        metadata={"has_been_saved": True},
     )

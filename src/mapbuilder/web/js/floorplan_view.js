@@ -746,8 +746,8 @@ export class FloorPlanView {
   }
 
   _getActivePreset() {
-    if (!this.doc?.presets?.length) return null;
-    return this.doc.presets.find((p) => p.id === this.doc.active_preset_id) || this.doc.presets[0];
+    if (!this.doc?.active_preset_id || !this.doc?.presets?.length) return null;
+    return this.doc.presets.find((p) => p.id === this.doc.active_preset_id) || null;
   }
 
   _getFloorOobZones() {

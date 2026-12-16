@@ -626,23 +626,56 @@ function renderInspectorTab(container, ctx) {
 function renderPresetsTab(container, ctx) {
   const { doc, displayUnit } = ctx;
   if (!doc) return;
+  const isSaved = Boolean(doc.metadata?.has_been_saved) || (doc.presets && doc.presets.length > 0);
   const preset = ctx.getActivePreset();
 
-  const presetOpts = (doc.presets || [])
-    .map(
+  if (!isSaved) {
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-title">Presets &amp; Boundaries <span class="badge badge-amber">Unsaved Map</span></div>
+        <p class="muted">Build your base map first — trace buildings, indoor floor plans, playable areas, and base out-of-bounds zones. Once you save the map, you can create and edit presets from it.</p>
+        <button id="btnSaveMapFromPresets" class="btn btn-accent btn-block">Save Base Map to Unlock Presets</button>
+      </div>
+    `;
+    container.querySelector('#btnSaveMapFromPresets').addEventListener('click', () => ctx.onSaveMap());
+    return;
+  }
+
+  if (!doc.presets || doc.presets.length === 0) {
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-title">Presets &amp; Boundaries <span class="badge badge-green">Map Saved</span></div>
+        <p class="muted">No presets yet. Create a preset from this saved map to customize play boundaries, allowed buildings/rooms, and dynamic out-of-bounds zones.</p>
+        <button id="btnAddPreset" class="btn btn-primary btn-block">+ Create First Preset</button>
+      </div>
+    `;
+    container.querySelector('#btnAddPreset').addEventListener('click', () => ctx.onAddPreset());
+    return;
+  }
+
+  const presetOpts = [
+    `<option value="" ${!preset ? 'selected' : ''}>Base Map (No Preset Active)</option>`,
+    ...(doc.presets || []).map(
       (p) =>
         `<option value="${esc(p.id)}" ${preset && p.id === preset.id ? 'selected' : ''}>${esc(p.name)}</option>`
-    )
-    .join('');
+    ),
+  ].join('');
 
   if (!preset) {
     container.innerHTML = `
       <div class="card">
-        <div class="card-title">Presets &amp; Boundaries</div>
-        <p class="muted">Create presets to save different playable boundaries, allowed buildings/rooms, and dynamic out-of-bounds areas.</p>
-        <button id="btnAddPreset" class="btn btn-primary btn-block">+ Create First Preset</button>
+        <div class="card-title">
+          Base Map Mode
+          <button id="btnAddPreset" class="btn btn-primary btn-sm">+ New Preset</button>
+        </div>
+        <select id="presetSelect">${presetOpts}</select>
+        <p class="muted">You are editing the base map. Select a saved preset above (or create a new one) to edit preset boundaries, room/building overrides, and dynamic OOB zones.</p>
       </div>
     `;
+    container.querySelector('#presetSelect').addEventListener('change', (e) => {
+      doc.active_preset_id = e.target.value || null;
+      ctx.onMutate(false);
+    });
     container.querySelector('#btnAddPreset').addEventListener('click', () => ctx.onAddPreset());
     return;
   }
@@ -717,7 +750,7 @@ function renderPresetsTab(container, ctx) {
         <div style="display:flex;gap:4px;">
           <button id="btnAddPreset" class="btn btn-primary btn-sm">+ New</button>
           <button id="btnDupPreset" class="btn btn-sm">Copy</button>
-          ${doc.presets.length > 1 ? '<button id="btnDelPreset" class="btn btn-danger btn-sm">Del</button>' : ''}
+          <button id="btnDelPreset" class="btn btn-danger btn-sm">Del</button>
         </div>
       </div>
       <select id="presetSelect">${presetOpts}</select>
@@ -770,7 +803,7 @@ function renderPresetsTab(container, ctx) {
   `;
 
   container.querySelector('#presetSelect').addEventListener('change', (e) => {
-    doc.active_preset_id = e.target.value;
+    doc.active_preset_id = e.target.value || null;
     ctx.onMutate(false);
   });
   container.querySelector('#btnAddPreset').addEventListener('click', () => ctx.onAddPreset());

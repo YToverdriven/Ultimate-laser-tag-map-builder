@@ -309,8 +309,8 @@ export class SatelliteView {
       ).addTo(this.dataGroup);
 
       const floorsInfo = bldg.has_interior
-        ? `${bldg.floors.length || 1} floor(s) — Double-click to edit`
-        : 'No interior plan';
+        ? `${bldg.floors.length || 1} floor(s) — Click for floor plan menu`
+        : 'Exterior only — Click to edit floor plan';
       poly.bindTooltip(`<strong>${bldg.name}</strong><br>${policyLabel} • ${floorsInfo}`, {
         sticky: true,
       });
@@ -319,11 +319,13 @@ export class SatelliteView {
         if (this.currentTool !== 'select') return;
         window.L.DomEvent.stopPropagation(e);
         this.cb.onSelect({ type: 'building', id: bldg.id });
+        this.openBuildingMenu(bldg, e.latlng);
       });
 
       poly.on('dblclick', (e) => {
         if (this.currentTool !== 'select') return;
         window.L.DomEvent.stopPropagation(e);
+        this.map.closePopup();
         this.cb.onOpenBuilding(bldg.id);
       });
 
@@ -376,6 +378,78 @@ export class SatelliteView {
         offset: [0, -8],
       })
       .openTooltip();
+  }
+
+  openBuildingMenu(bldg, atLatLng = null) {
+    if (!this.map || !bldg) return;
+    const anchor =
+      atLatLng ||
+      (bldg.origin_gps
+        ? [bldg.origin_gps.lat, bldg.origin_gps.lng]
+        : bldg.footprint_gps?.[0]
+        ? [bldg.footprint_gps[0].lat, bldg.footprint_gps[0].lng]
+        : null);
+    if (!anchor) return;
+
+    const areaSqM = gpsPolygonAreaSqM(bldg.footprint_gps || []);
+    const wrap = document.createElement('div');
+    wrap.className = 'bldg-menu';
+    wrap.innerHTML = `
+      <div class="bldg-menu-header">
+        <div>
+          <div class="bldg-menu-title">${String(bldg.name || 'Building').replace(/</g, '&lt;')}</div>
+          <div class="bldg-menu-sub">${
+            bldg.has_interior
+              ? `${bldg.floors?.length || 1} floor(s) • ${formatArea(areaSqM, this.displayUnit)}`
+              : `No interior plan • ${formatArea(areaSqM, this.displayUnit)}`
+          }</div>
+        </div>
+      </div>
+      <div class="bldg-menu-actions">
+        <button type="button" class="btn btn-primary btn-sm btn-block" data-act="edit-floor">
+          ${bldg.has_interior ? 'Edit Floor Plans →' : 'Create / Edit Floor Plans →'}
+        </button>
+        <div class="bldg-menu-row">
+          <button type="button" class="btn btn-sm" style="flex:1" data-act="toggle-exterior">
+            ${bldg.has_interior ? 'Mark Exterior-Only' : 'Keep Exterior-Only'}
+          </button>
+          <button type="button" class="btn btn-danger btn-sm" data-act="delete">Delete</button>
+        </div>
+      </div>
+    `;
+
+    wrap.querySelector('[data-act="edit-floor"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.map.closePopup();
+      this.cb.onOpenBuilding(bldg.id);
+    });
+
+    wrap.querySelector('[data-act="toggle-exterior"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (bldg.has_interior) {
+        bldg.has_interior = false;
+        bldg.default_policy = 'exterior_only';
+        this.cb.onDocMutated(true);
+        this.cb.onToast(`${bldg.name} set to Exterior / Yard Only.`);
+      }
+      this.map.closePopup();
+    });
+
+    wrap.querySelector('[data-act="delete"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.map.closePopup();
+      if (this.currentDoc) {
+        this.currentDoc.buildings = this.currentDoc.buildings.filter((b) => b.id !== bldg.id);
+        this.cb.onSelect(null);
+        this.cb.onDocMutated(true);
+        this.cb.onToast(`Deleted ${bldg.name}.`);
+      }
+    });
+
+    window.L.popup({ closeButton: true, autoPan: true, offset: [0, -4] })
+      .setLatLng(anchor)
+      .setContent(wrap)
+      .openOn(this.map);
   }
 
   _renderVertexHandles(polygonGps, onDragEnd) {
@@ -571,7 +645,7 @@ export class SatelliteView {
       this.cb.onSelect({ type: 'building', id: bldg.id });
       this.cb.onDocMutated(true);
       this.cb.onToolReset();
-      this.cb.onToast(`Added ${bldg.name}. Enable "Interior Floor Plan" in Inspector to map rooms.`);
+      this.openBuildingMenu(bldg);
       return;
     }
 
@@ -642,7 +716,7 @@ export class SatelliteView {
   }
 
   _getActivePreset(doc) {
-    if (!doc || !doc.presets || doc.presets.length === 0) return null;
-    return doc.presets.find((p) => p.id === doc.active_preset_id) || doc.presets[0];
+    if (!doc || !doc.active_preset_id || !doc.presets || doc.presets.length === 0) return null;
+    return doc.presets.find((p) => p.id === doc.active_preset_id) || null;
   }
 }
