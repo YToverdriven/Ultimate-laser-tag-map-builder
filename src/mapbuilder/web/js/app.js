@@ -719,9 +719,14 @@ function bindUI() {
       return;
     }
 
+    const box = $('geocodeResults');
+    const submitBtn = $('geocodeForm').querySelector('button[type="submit"]');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = '...';
+    }
     try {
       const results = await api.geocode(q);
-      const box = $('geocodeResults');
       if (!results.length) {
         showToast('No locations found for that query.', true);
         box.classList.add('hidden');
@@ -735,7 +740,8 @@ function bindUI() {
         .join('');
       box.classList.remove('hidden');
       box.querySelectorAll('.geocode-item').forEach((el) => {
-        el.addEventListener('click', () => {
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
           const item = results[parseInt(el.dataset.idx, 10)];
           satView.setViewTo(item.lat, item.lng, 19);
           box.classList.add('hidden');
@@ -743,6 +749,21 @@ function bindUI() {
       });
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Go';
+      }
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const box = $('geocodeResults');
+    const form = $('geocodeForm');
+    if (box && !box.classList.contains('hidden')) {
+      if (!box.contains(e.target) && !form.contains(e.target)) {
+        box.classList.add('hidden');
+      }
     }
   });
 
