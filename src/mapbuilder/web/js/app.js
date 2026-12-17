@@ -54,6 +54,91 @@ let satView = null;
 let floorView = null;
 let toastTimer = null;
 
+const KEYS_STORAGE = 'lt_mapbuilder_provider_keys';
+const BASEMAP_STORAGE = 'lt_mapbuilder_basemap';
+
+const BASEMAP_OPTIONS = [
+  { id: 'esri_clarity', label: 'Esri Clarity (Sharpest Free)' },
+  { id: 'esri_clarity_labels', label: 'Esri Clarity + Labels' },
+  { id: 'esri_sat', label: 'Esri Satellite (Latest)' },
+  { id: 'esri_hybrid', label: 'Esri Satellite + Labels' },
+  { id: 'usgs_imagery', label: 'USGS Aerial (US Free)' },
+  { id: 'osm', label: 'Street Map (OSM)' },
+  { id: 'offline_only', label: 'Offline Image Only' },
+  { id: 'google_sat', label: 'Google Satellite', keyField: 'google' },
+  { id: 'google_hybrid', label: 'Google Satellite + Labels', keyField: 'google' },
+  { id: 'azure_sat', label: 'Azure Maps Satellite (Bing)', keyField: 'azure' },
+  { id: 'mapbox_sat', label: 'Mapbox Satellite', keyField: 'mapbox' },
+];
+
+let pendingBasemapAfterKeys = null;
+
+function loadProviderKeys() {
+  try {
+    return JSON.parse(localStorage.getItem(KEYS_STORAGE) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProviderKeys(keys) {
+  try {
+    localStorage.setItem(KEYS_STORAGE, JSON.stringify(keys));
+  } catch {
+    // ignore
+  }
+}
+
+function renderBasemapOptions() {
+  const keys = loadProviderKeys();
+  const sel = $('basemapSelect');
+  if (!sel) return;
+  const active = satView?.currentBasemap || 'esri_clarity';
+  sel.innerHTML = BASEMAP_OPTIONS.map((opt) => {
+    const needsKey = opt.keyField && !(keys[opt.keyField] || '').trim();
+    const label = needsKey ? `${opt.label} (Add Key...)` : opt.label;
+    return `<option value="${opt.id}" ${opt.id === active ? 'selected' : ''}>${label}</option>`;
+  }).join('');
+}
+
+function openImageryKeysModal(focusField = null) {
+  const keys = loadProviderKeys();
+  $('keyGoogle').value = keys.google || '';
+  $('keyAzure').value = keys.azure || '';
+  $('keyMapbox').value = keys.mapbox || '';
+  $('modalImageryKeys').classList.remove('hidden');
+  if (focusField === 'google') $('keyGoogle').focus();
+  else if (focusField === 'azure') $('keyAzure').focus();
+  else if (focusField === 'mapbox') $('keyMapbox').focus();
+}
+
+async function selectBasemap(basemapId, silent = false) {
+  const opt = BASEMAP_OPTIONS.find((o) => o.id === basemapId);
+  if (!opt) return;
+  const keys = loadProviderKeys();
+  if (opt.keyField && !(keys[opt.keyField] || '').trim()) {
+    pendingBasemapAfterKeys = basemapId;
+    renderBasemapOptions();
+    openImageryKeysModal(opt.keyField);
+    return;
+  }
+  try {
+    const ok = await satView.setBasemap(basemapId, keys);
+    if (ok) {
+      try {
+        localStorage.setItem(BASEMAP_STORAGE, basemapId);
+      } catch {
+        // ignore
+      }
+      renderBasemapOptions();
+      if (!silent) showToast(`Switched imagery to ${opt.label}.`);
+    }
+  } catch (err) {
+    renderBasemapOptions();
+    showToast(err.message, true);
+  }
+}
+
 function $(id) {
   return document.getElementById(id);
 }
@@ -717,7 +802,59 @@ function bindUI() {
   });
 
   // Satellite subbar
-  $('basemapSelect').addEventListener('change', (e) => satView.setBasemap(e.target.value));
+  renderBasemapOptions();
+  $('basemapSelect').addEventListener('change', (e) => selectBasemap(e.target.value));
+  $('btnImageryKeys').addEventListener('click', () => {
+    pendingBasemapAfterKeys = null;
+    openImageryKeysModal();
+  });
+  $('btnCancelImageryKeys').addEventListener('click', () => {
+    pendingBasemapAfterKeys = null;
+    $('modalImageryKeys').classList.add('hidden');
+    renderBasemapOptions();
+  });
+  $('btnClearImageryKeys').addEventListener('click', () => {
+    saveProviderKeys({});
+    satView.googleSessions = {};
+    $('keyGoogle').value = '';
+    $('keyAzure').value = '';
+    $('keyMapbox').value = '';
+    selectBasemap('esri_clarity', true);
+    $('modalImageryKeys').classList.add('hidden');
+    showToast('Cleared local imagery API keys.');
+  });
+  $('btnSaveImageryKeys').addEventListener('click', async () => {
+    const nextKeys = {
+      google: $('keyGoogle').value.trim(),
+      azure: $('keyAzure').value.trim(),
+      mapbox: $('keyMapbox').value.trim(),
+    };
+    saveProviderKeys(nextKeys);
+    satView.googleSessions = {};
+    $('modalImageryKeys').classList.add('hidden');
+    renderBasemapOptions();
+    if (pendingBasemapAfterKeys) {
+      const target = pendingBasemapAfterKeys;
+      pendingBasemapAfterKeys = null;
+      await selectBasemap(target);
+    } else {
+      showToast('Saved local imagery keys in browser.');
+    }
+  });
+
+  // Restore saved preferred basemap if available
+  try {
+    const savedBasemap = localStorage.getItem(BASEMAP_STORAGE);
+    if (savedBasemap && savedBasemap !== 'esri_clarity') {
+      const opt = BASEMAP_OPTIONS.find((o) => o.id === savedBasemap);
+      const keys = loadProviderKeys();
+      if (opt && (!opt.keyField || (keys[opt.keyField] || '').trim())) {
+        selectBasemap(savedBasemap, true);
+      }
+    }
+  } catch {
+    // ignore
+  }
   $('activePresetSelect').addEventListener('change', (e) => {
     if (!state.doc) return;
     state.doc.active_preset_id = e.target.value || null;

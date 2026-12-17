@@ -25,7 +25,9 @@ export class SatelliteView {
     this.cb = callbacks;
     this.map = null;
     this.baseLayers = {};
-    this.currentBasemap = 'esri_sat';
+    this.activeBaseLayer = null;
+    this.currentBasemap = 'esri_clarity';
+    this.googleSessions = {};
     this.offlineOverlayLayer = null;
     this.dataGroup = null;
     this.vertexGroup = null;
@@ -55,6 +57,14 @@ export class SatelliteView {
       zoomControl: true,
     });
 
+    const esriClarity = window.L.tileLayer(
+      'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 22,
+        maxNativeZoom: 19,
+        attribution: 'Imagery &copy; Esri World Imagery (Clarity)',
+      }
+    );
     const esriSat = window.L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       {
@@ -71,6 +81,14 @@ export class SatelliteView {
         opacity: 0.9,
       }
     );
+    const usgsImagery = window.L.tileLayer(
+      'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+      {
+        maxZoom: 22,
+        maxNativeZoom: 16,
+        attribution: 'Imagery &copy; USGS The National Map',
+      }
+    );
     const osm = window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 22,
       maxNativeZoom: 19,
@@ -78,12 +96,15 @@ export class SatelliteView {
     });
 
     this.baseLayers = {
+      esri_clarity: window.L.layerGroup([esriClarity]),
+      esri_clarity_labels: window.L.layerGroup([esriClarity, esriLabels]),
       esri_sat: window.L.layerGroup([esriSat]),
       esri_hybrid: window.L.layerGroup([esriSat, esriLabels]),
+      usgs_imagery: window.L.layerGroup([usgsImagery]),
       osm: window.L.layerGroup([osm]),
       offline_only: window.L.layerGroup([]),
     };
-    this.baseLayers.esri_sat.addTo(this.map);
+    this.activeBaseLayer = this.baseLayers.esri_clarity.addTo(this.map);
 
     this.dataGroup = window.L.layerGroup().addTo(this.map);
     this.vertexGroup = window.L.layerGroup().addTo(this.map);
@@ -101,13 +122,90 @@ export class SatelliteView {
     }
   }
 
-  setBasemap(key) {
-    if (!this.map || !this.baseLayers[key]) return;
-    Object.values(this.baseLayers).forEach((layer) => {
-      if (this.map.hasLayer(layer)) this.map.removeLayer(layer);
-    });
-    this.baseLayers[key].addTo(this.map);
+  async _getGoogleSession(apiKey, hybrid = false) {
+    const cacheKey = `${apiKey}:${hybrid ? 'hybrid' : 'sat'}`;
+    const cached = this.googleSessions[cacheKey];
+    if (cached && cached.expiryMs > Date.now() + 60_000) {
+      return cached.session;
+    }
+    const body = hybrid
+      ? { mapType: 'satellite', layerTypes: ['layerRoadmap'], language: 'en-US', region: 'US' }
+      : { mapType: 'satellite', language: 'en-US', region: 'US' };
+    const res = await fetch(
+      `https://tile.googleapis.com/v1/createSession?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const err = await res.json();
+        detail = err?.error?.message || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(`Google Map Tiles API error (${res.status}): ${detail}`);
+    }
+    const data = await res.json();
+    this.googleSessions[cacheKey] = {
+      session: data.session,
+      expiryMs: Number(data.expiry || 0) * 1000 || Date.now() + 3600_000,
+    };
+    return data.session;
+  }
+
+  async setBasemap(key, providerKeys = {}) {
+    if (!this.map) return false;
+
+    let nextLayer = this.baseLayers[key] || null;
+
+    if (key === 'google_sat' || key === 'google_hybrid') {
+      const apiKey = (providerKeys.google || '').trim();
+      if (!apiKey) return false;
+      const session = await this._getGoogleSession(apiKey, key === 'google_hybrid');
+      const url = `https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${encodeURIComponent(
+        session
+      )}&key=${encodeURIComponent(apiKey)}`;
+      nextLayer = window.L.tileLayer(url, {
+        maxZoom: 22,
+        maxNativeZoom: 21,
+        attribution: 'Imagery &copy; Google Maps',
+      });
+    } else if (key === 'azure_sat') {
+      const apiKey = (providerKeys.azure || '').trim();
+      if (!apiKey) return false;
+      const url = `https://atlas.microsoft.com/map/tile?api-version=2024-04-01&tilesetId=microsoft.imagery&zoom={z}&x={x}&y={y}&subscription-key=${encodeURIComponent(
+        apiKey
+      )}`;
+      nextLayer = window.L.tileLayer(url, {
+        maxZoom: 22,
+        maxNativeZoom: 19,
+        attribution: 'Imagery &copy; Microsoft Azure Maps',
+      });
+    } else if (key === 'mapbox_sat') {
+      const token = (providerKeys.mapbox || '').trim();
+      if (!token) return false;
+      const url = `https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}@2x.jpg90?access_token=${encodeURIComponent(
+        token
+      )}`;
+      nextLayer = window.L.tileLayer(url, {
+        maxZoom: 22,
+        maxNativeZoom: 20,
+        attribution: 'Imagery &copy; Mapbox',
+      });
+    }
+
+    if (!nextLayer) return false;
+
+    if (this.activeBaseLayer && this.map.hasLayer(this.activeBaseLayer)) {
+      this.map.removeLayer(this.activeBaseLayer);
+    }
+    this.activeBaseLayer = nextLayer.addTo(this.map);
     this.currentBasemap = key;
+    return true;
   }
 
   setTool(tool) {

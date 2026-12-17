@@ -22,8 +22,9 @@ To expose on your LAN (e.g. for future smartphone LiDAR scan uploads):
 
 ## Core Features
 
-1. **Free Satellite Imagery (Zero API Keys) + Offline Image Fallback**
-   - Uses **Esri World Imagery** satellite tiles, optional labels/OSM street layer, and free **OpenStreetMap Nominatim** address search (or direct `lat, lng` paste).
+1. **Free Satellite Imagery (Zero API Keys) + Optional Google/Azure/Mapbox + Offline Fallback**
+   - Defaults to **Esri World Imagery (Clarity)** (sharpest free archive aerials), plus **Esri Latest**, **USGS Aerial (US)**, optional labels/OSM street layer, and free **OpenStreetMap Nominatim** address search (or direct `lat, lng` paste).
+   - Optional **Keys** button lets you plug in a personal **Google Maps** (Map Tiles API), **Azure Maps** (Microsoft/Bing aerial successor), or **Mapbox** key stored locally in your browser.
    - Includes an **Offline Satellite / Aerial Image Overlay** modal to calibrate a local screenshot or drone image with GPS corners.
 2. **Lasso Point Tool for Buildings & Areas**
    - Trace building footprints directly over satellite imagery.

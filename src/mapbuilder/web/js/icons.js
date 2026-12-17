@@ -31,4 +31,5 @@ export const ICONS = {
   search: `<svg ${BASE}><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
   fit: `<svg ${BASE}><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
   onion: `<svg ${BASE}><rect x="3" y="7" width="12" height="12" rx="1" opacity="0.45"/><rect x="9" y="3" width="12" height="12" rx="1"/></svg>`,
+  key: `<svg ${BASE}><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3"/><path d="M17 6l3 3"/><path d="M14.5 8.5l2.5 2.5"/></svg>`,
 };
