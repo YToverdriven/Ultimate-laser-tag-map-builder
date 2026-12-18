@@ -761,7 +761,8 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                         }
                     )
 
-        # Inter-floor stair edges
+        # Inter-floor stair edges (supports single stair object linking two floors OR paired stairs)
+        created_stair_pairs: set[tuple[str, str]] = set()
         for fl_id, st_nodes in stair_nodes_by_floor.items():
             for sn in st_nodes:
                 target_fl_id = sn.get("target_floor_id")
@@ -773,13 +774,44 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                         target_stairs,
                         key=lambda tn: math.hypot(tn["x_m"] - sn["x_m"], tn["y_m"] - sn["y_m"]),
                     )
-                    dz = abs(closest["elevation_m"] - sn["elevation_m"])
-                    dxy = math.hypot(closest["x_m"] - sn["x_m"], closest["y_m"] - sn["y_m"])
+                    pair_key = tuple(sorted((sn["id"], closest["id"])))
+                    if pair_key not in created_stair_pairs:
+                        created_stair_pairs.add(pair_key)
+                        dz = abs(closest["elevation_m"] - sn["elevation_m"])
+                        dxy = math.hypot(closest["x_m"] - sn["x_m"], closest["y_m"] - sn["y_m"])
+                        edges.append(
+                            {
+                                "from_node_id": sn["id"],
+                                "to_node_id": closest["id"],
+                                "distance_m": round(math.hypot(dxy, dz), 3),
+                                "edge_type": "stair",
+                                "bidirectional": True,
+                            }
+                        )
+                else:
+                    # Auto-create virtual landing node on target floor so single-placed stairs route cleanly
+                    target_fl = floor_by_id[target_fl_id]
+                    landing_id = f"nav_stair_landing_{bldg.id}_{target_fl_id}_{sn['id']}"
+                    landing_node = {
+                        "id": landing_id,
+                        "building_id": bldg.id,
+                        "floor_id": target_fl_id,
+                        "room_id": None,
+                        "node_type": "stair",
+                        "stair_type": sn.get("stair_type", "stairs"),
+                        "target_floor_id": fl_id,
+                        "x_m": sn["x_m"],
+                        "y_m": sn["y_m"],
+                        "elevation_m": target_fl.elevation_m,
+                        "label": f"Landing from {fl_id}",
+                    }
+                    nodes.append(landing_node)
+                    dz = abs(target_fl.elevation_m - sn["elevation_m"])
                     edges.append(
                         {
                             "from_node_id": sn["id"],
-                            "to_node_id": closest["id"],
-                            "distance_m": round(math.hypot(dxy, dz), 3),
+                            "to_node_id": landing_id,
+                            "distance_m": round(max(0.5, dz), 3),
                             "edge_type": "stair",
                             "bidirectional": True,
                         }

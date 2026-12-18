@@ -571,9 +571,10 @@ function renderInspectorTab(container, ctx) {
         <div class="field">
           <label>Type</label>
           <select id="doorType">
-            <option value="interior" ${door.door_type === 'interior' ? 'selected' : ''}>Interior Door</option>
+            <option value="interior" ${door.door_type === 'interior' ? 'selected' : ''}>Interior Door (Single)</option>
+            <option value="double_door" ${door.door_type === 'double_door' ? 'selected' : ''}>Double Door (Wide 2-Leaf)</option>
             <option value="exterior_entry" ${door.door_type === 'exterior_entry' ? 'selected' : ''}>Exterior Entryway (Indoor ↔ Outdoor)</option>
-            <option value="archway" ${door.door_type === 'archway' ? 'selected' : ''}>Open Archway</option>
+            <option value="archway" ${door.door_type === 'archway' ? 'selected' : ''}>Open Archway (No Door)</option>
             <option value="locked" ${door.door_type === 'locked' ? 'selected' : ''}>Locked / Blocked</option>
           </select>
         </div>
@@ -589,7 +590,11 @@ function renderInspectorTab(container, ctx) {
       ctx.onMutate(true);
     });
     container.querySelector('#doorType').addEventListener('change', (e) => {
+      const prev = door.door_type;
       door.door_type = e.target.value;
+      if (door.door_type === 'double_door' && prev !== 'double_door' && door.width_m < 1.5) {
+        door.width_m = 1.8288; // 6 ft default for double door
+      }
       ctx.onMutate(true);
     });
     container.querySelector('#doorWidth').addEventListener('change', (e) => {
@@ -682,12 +687,26 @@ function renderInspectorTab(container, ctx) {
     return;
   }
 
-  // STAIR INSPECTOR
+  // STAIR INSPECTOR (works whether selected from owner floor OR destination floor)
   if (selected.type === 'stair' && activeFloor && activeBuilding) {
-    const stair = activeFloor.stairs.find((s) => s.id === selected.id);
+    let ownerFloor =
+      (selected.ownerFloorId &&
+        (activeBuilding.floors || []).find((f) => f.id === selected.ownerFloorId)) ||
+      activeFloor;
+    let stair = (ownerFloor?.stairs || []).find((s) => s.id === selected.id);
+    if (!stair) {
+      for (const fl of activeBuilding.floors || []) {
+        const hit = (fl.stairs || []).find((s) => s.id === selected.id);
+        if (hit) {
+          stair = hit;
+          ownerFloor = fl;
+          break;
+        }
+      }
+    }
     if (!stair) return;
     const floorOpts = (activeBuilding.floors || [])
-      .filter((f) => f.id !== activeFloor.id)
+      .filter((f) => f.id !== ownerFloor.id)
       .map(
         (f) =>
           `<option value="${esc(f.id)}" ${stair.target_floor_id === f.id ? 'selected' : ''}>${esc(
@@ -698,7 +717,10 @@ function renderInspectorTab(container, ctx) {
     const showCurve = stair.stair_type === 'curved' || stair.stair_type === 'spiral';
     container.innerHTML = `
       <div class="card">
-        <div class="card-title">Staircase / Level Link</div>
+        <div class="card-title">
+          Staircase / Level Link
+          <span class="badge badge-purple">${esc(ownerFloor.id)}${stair.target_floor_id ? ` ↔ ${esc(stair.target_floor_id)}` : ''}</span>
+        </div>
         <div class="field">
           <label>Label</label>
           <input id="stairLabel" type="text" value="${esc(stair.label)}" />
@@ -810,7 +832,7 @@ function renderInspectorTab(container, ctx) {
       }
     });
     container.querySelector('#btnDeleteStair').addEventListener('click', () => {
-      activeFloor.stairs = activeFloor.stairs.filter((s) => s.id !== stair.id);
+      ownerFloor.stairs = ownerFloor.stairs.filter((s) => s.id !== stair.id);
       ctx.onSelect(null);
       ctx.onMutate(true);
     });

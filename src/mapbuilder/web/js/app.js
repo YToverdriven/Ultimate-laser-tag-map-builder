@@ -28,7 +28,7 @@ const FLOOR_TOOLS = [
   { id: 'draw_section', icon: 'floorArea', shortLabel: 'Floor Area', label: 'Draw Floor Layer Area (F)', hint: 'Draw a floor section polygon for this layer (set unique ceiling/floor heights per section).' },
   { id: 'draw_room', icon: 'room', shortLabel: 'Draw Room', label: 'Draw Room Polygon (R)', hint: 'Click room corners (snaps to walls) to define a named indoor/outdoor room zone.' },
   { id: 'place_door', icon: 'door', shortLabel: 'Add Door', label: 'Add Door / Entryway (D)', hint: 'Click on any wall to snap an interior door or exterior indoor↔outdoor entryway.' },
-  { id: 'place_stair', icon: 'stairs', shortLabel: 'Add Stairs', label: 'Add Staircase (S)', hint: 'Click to place stairs (straight, spiral, or curved — drag handles to resize).' },
+  { id: 'place_stair', icon: 'stairs', shortLabel: 'Add Stairs', label: 'Add Staircase (S)', hint: 'Click start point (bottom) then end point (top) to place stairs. Automatically appears on both connected floors.' },
   { id: 'edit_bounds', icon: 'editBounds', shortLabel: 'Edit Bounds', label: 'Edit Building Boundary (E)', hint: 'Drag building footprint corners over the satellite underlay to adjust exterior bounds.' },
   { id: 'draw_oob', icon: 'oob', shortLabel: 'Floor OOB', label: 'Draw Floor OOB Zone (X)', hint: 'Trace an Out-of-Bounds zone on this floor.' },
   { divider: true },

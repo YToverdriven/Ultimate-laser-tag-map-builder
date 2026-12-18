@@ -40,7 +40,7 @@ WallType = Literal[
     "loft_railing",
 ]
 WallSource = Literal["manual", "footprint", "lidar_scan"]
-DoorType = Literal["interior", "exterior_entry", "archway", "locked"]
+DoorType = Literal["interior", "double_door", "exterior_entry", "archway", "locked"]
 StairType = Literal["stairs", "spiral", "curved", "ramp", "ladder", "elevator"]
 NavNodeType = Literal["waypoint", "door", "exterior_entry", "stair", "room_center"]
 NavEdgeType = Literal["walk", "door", "stair", "exterior_transition"]

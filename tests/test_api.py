@@ -178,6 +178,16 @@ def test_floor_sections_loft_walls_and_spiral_curved_stairs_roundtrip(tmp_path: 
             "blocks_ir": False,
         }
     )
+    fl2["doors"].append(
+        {
+            "id": "door_double_1",
+            "wall_id": "wall_loft_edge",
+            "offset_ratio": 0.5,
+            "width_m": 1.8288,
+            "door_type": "double_door",
+            "label": "Double Entry",
+        }
+    )
     fl2["stairs"].extend(
         [
             {

@@ -78,6 +78,7 @@ export class FloorPlanView {
 
     this.dragState = null;
     this.wallStart = null;
+    this.stairStart = null;
     this.draftPoly = [];
     this.measurePts = [];
     this.hoverDoorPreview = null;
@@ -161,6 +162,7 @@ export class FloorPlanView {
 
   cancelDraft() {
     this.wallStart = null;
+    this.stairStart = null;
     this.draftPoly = [];
     this.measurePts = [];
     this.hoverDoorPreview = null;
@@ -175,6 +177,10 @@ export class FloorPlanView {
       this.render();
     } else if (this.wallStart) {
       this.wallStart = null;
+      this._updateFloatingBar();
+      this.render();
+    } else if (this.stairStart) {
+      this.stairStart = null;
       this._updateFloatingBar();
       this.render();
     }
@@ -431,7 +437,7 @@ export class FloorPlanView {
     }
 
     if (e.button === 2) {
-      if (this.wallStart || this.draftPoly.length > 0 || this.measurePts.length > 0) {
+      if (this.wallStart || this.stairStart || this.draftPoly.length > 0 || this.measurePts.length > 0) {
         this.cancelDraft();
       } else {
         this.isPanning = true;
@@ -489,6 +495,21 @@ export class FloorPlanView {
         floor_id: this.floor.id,
         x_m: Number(rawWorld.x_m.toFixed(3)),
         y_m: Number(rawWorld.y_m.toFixed(3)),
+      });
+      return;
+    }
+
+    if (this.tool === 'place_stair') {
+      this.cb.onOverlayBar({
+        html: this.stairStart
+          ? `
+            <span><strong>Place Stairs:</strong> Click end point (top of stairs). Hold Shift for 45°/90° snap.</span>
+            <button id="btnCancelStair" class="btn btn-sm">Cancel</button>
+          `
+          : `<span><strong>Place Stairs:</strong> Click start point (bottom of stairs), then end point (top). Stairs automatically show on both connected levels.</span>`,
+        bind: (el) => {
+          el.querySelector('#btnCancelStair')?.addEventListener('click', () => this.cancelDraft());
+        },
       });
       return;
     }
@@ -555,23 +576,48 @@ export class FloorPlanView {
     }
 
     if (this.tool === 'place_stair') {
-      const { point } = this._snapWorld(rawWorld);
-      const otherFloor = (this.building.floors || []).find((f) => f.id !== this.floor.id);
+      const { point } = this._snapWorld(rawWorld, this.stairStart, e.shiftKey);
+      if (!this.stairStart) {
+        this.stairStart = point;
+        this._updateFloatingBar();
+        this.render();
+        return;
+      }
+      const dx = point.x_m - this.stairStart.x_m;
+      const dy = point.y_m - this.stairStart.y_m;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.35) {
+        this.cb.onToast('Click an end point further from the start point to set staircase length.', true);
+        return;
+      }
+      const rotDeg = Number(((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1));
+      const mid = {
+        x_m: Number(((this.stairStart.x_m + point.x_m) / 2).toFixed(4)),
+        y_m: Number(((this.stairStart.y_m + point.y_m) / 2).toFixed(4)),
+      };
+      const sortedFloors = [...(this.building.floors || [])].sort(
+        (a, b) => a.level_index - b.level_index
+      );
+      const curIdx = sortedFloors.findIndex((f) => f.id === this.floor.id);
+      const nextFloor =
+        sortedFloors[curIdx + 1] || sortedFloors[curIdx - 1] || null;
       const stair = {
         id: uid('stair'),
-        position: point,
+        position: mid,
         width_m: 1.2,
-        length_m: 2.8,
-        rotation_deg: 0,
+        length_m: Number(Math.min(25, len).toFixed(3)),
+        rotation_deg: rotDeg,
         stair_type: 'stairs',
         curve_angle_deg: 90,
         rise_height_m: null,
-        target_floor_id: otherFloor ? otherFloor.id : '',
-        label: otherFloor ? `Stairs to ${otherFloor.id}` : 'Stairs',
+        target_floor_id: nextFloor ? nextFloor.id : '',
+        label: nextFloor ? `Stairs to ${nextFloor.id}` : 'Stairs',
       };
       this.floor.stairs.push(stair);
-      this.cb.onSelect({ type: 'stair', id: stair.id });
+      this.stairStart = null;
+      this.cb.onSelect({ type: 'stair', id: stair.id, ownerFloorId: this.floor.id });
       this.cb.onDocMutated(true);
+      this._updateFloatingBar();
       this.render();
       return;
     }
@@ -611,9 +657,10 @@ export class FloorPlanView {
       }
     }
 
-    // 2. Handles on selected stair (resize length, resize width, rotate)
+    // 2. Handles on selected stair (resize length, resize width, rotate) — works on both connected floors
     if (this.selected?.type === 'stair') {
-      const st = (this.floor.stairs || []).find((s) => s.id === this.selected.id);
+      const found = this._findStairById(this.selected.id, this.selected.ownerFloorId);
+      const st = found?.stair;
       if (st) {
         const h = this._getStairHandles(st);
         if (Math.hypot(h.lenScr.x - pos.x, h.lenScr.y - pos.y) < 10) {
@@ -674,12 +721,13 @@ export class FloorPlanView {
       }
     }
 
-    // 5. Hit-test stairs
-    for (const st of this.floor.stairs || []) {
+    // 5. Hit-test stairs (owned on this floor OR incoming from another connected floor)
+    for (const entry of this._getVisibleStairsForFloor(this.floor)) {
+      const st = entry.stair;
       const sp = this.worldToScreen(st.position);
       const hitRad = Math.max(18, (Math.max(st.length_m, st.width_m) * this.zoom) / 2);
       if (Math.hypot(sp.x - pos.x, sp.y - pos.y) < hitRad) {
-        this.cb.onSelect({ type: 'stair', id: st.id });
+        this.cb.onSelect({ type: 'stair', id: st.id, ownerFloorId: entry.ownerFloor.id });
         this.dragState = {
           kind: 'stair',
           stair: st,
@@ -778,8 +826,9 @@ export class FloorPlanView {
       return;
     }
 
-    if (this.tool === 'draw_wall') {
-      const snap = this._snapWorld(rawWorld, this.wallStart, e.shiftKey);
+    if (this.tool === 'draw_wall' || this.tool === 'place_stair') {
+      const anchor = this.tool === 'place_stair' ? this.stairStart : this.wallStart;
+      const snap = this._snapWorld(rawWorld, anchor, e.shiftKey);
       this.snappedPoint = snap.point;
       this.snapType = snap.snapType;
       this.render();
@@ -1093,6 +1142,21 @@ export class FloorPlanView {
       return;
     }
 
+    if (this.tool === 'place_stair') {
+      this.cb.onOverlayBar({
+        html: this.stairStart
+          ? `
+            <span><strong>Place Stairs:</strong> Click end point (top of stairs). Hold Shift for 45°/90° snap.</span>
+            <button id="btnCancelStair" class="btn btn-sm">Cancel</button>
+          `
+          : `<span><strong>Place Stairs:</strong> Click start point (bottom of stairs), then end point (top). Stairs automatically show on both connected levels.</span>`,
+        bind: (el) => {
+          el.querySelector('#btnCancelStair')?.addEventListener('click', () => this.cancelDraft());
+        },
+      });
+      return;
+    }
+
     if (this.tool === 'measure') {
       let msg = '<strong>Measure Ruler:</strong> Click two points to measure.';
       if (this.measurePts.length === 2) {
@@ -1378,16 +1442,48 @@ export class FloorPlanView {
         this._drawDoor(ctx, door, wall, isSelected);
       }
 
-      // 2f. Stairs
-      for (const st of fl.stairs || []) {
-        const isSelected = isPrimary && this.selected?.type === 'stair' && this.selected.id === st.id;
-        this._drawStair(ctx, st, isSelected, fl.id);
+      // 2f. Stairs (owned on this floor + incoming stairs targeting this floor when viewing single layer)
+      const stairEntries = this.viewAllLayers
+        ? (fl.stairs || []).map((st) => ({ stair: st, ownerFloor: fl, isIncoming: false }))
+        : this._getVisibleStairsForFloor(fl);
+      for (const entry of stairEntries) {
+        const st = entry.stair;
+        const isSelected =
+          isPrimary &&
+          this.selected?.type === 'stair' &&
+          this.selected.id === st.id;
+        this._drawStair(ctx, st, isSelected, entry.ownerFloor.id, entry.isIncoming);
       }
 
       ctx.restore();
     }
 
     // 3. Active Drawing Previews
+    if (this.tool === 'place_stair' && this.stairStart && this.snappedPoint) {
+      const dx = this.snappedPoint.x_m - this.stairStart.x_m;
+      const dy = this.snappedPoint.y_m - this.stairStart.y_m;
+      const len = Math.hypot(dx, dy);
+      if (len >= 0.2) {
+        const previewStair = {
+          position: {
+            x_m: (this.stairStart.x_m + this.snappedPoint.x_m) / 2,
+            y_m: (this.stairStart.y_m + this.snappedPoint.y_m) / 2,
+          },
+          width_m: 1.2,
+          length_m: len,
+          rotation_deg: (Math.atan2(dy, dx) * 180) / Math.PI,
+          stair_type: 'stairs',
+          target_floor_id: '',
+          label: formatLength(len, this.displayUnit),
+        };
+        ctx.save();
+        ctx.globalAlpha = 0.78;
+        this._drawStair(ctx, previewStair, false, this.floor.id, false);
+        ctx.restore();
+      }
+      const sScr = this.worldToScreen(this.stairStart);
+      this._drawHandle(ctx, sScr.x, sScr.y, '#10b981');
+    }
     if (this.tool === 'draw_wall' && this.wallStart && this.snappedPoint) {
       const a = this.worldToScreen(this.wallStart);
       const b = this.worldToScreen(this.snappedPoint);
@@ -1688,6 +1784,8 @@ export class FloorPlanView {
         ? '#ef4444'
         : door.door_type === 'archway'
         ? '#a78bfa'
+        : door.door_type === 'double_door'
+        ? '#38bdf8'
         : '#f59e0b';
 
     ctx.save();
@@ -1705,9 +1803,19 @@ export class FloorPlanView {
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
 
-    if (door.door_type !== 'archway') {
-      const spanPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const baseAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    const spanPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const baseAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+
+    if (door.door_type === 'double_door') {
+      // Two opposing half-width swing arcs meeting cleanly in the center
+      const leafR = spanPx / 2;
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, leafR, baseAngle, baseAngle + Math.PI / 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p2.x, p2.y, leafR, baseAngle + Math.PI / 2, baseAngle + Math.PI);
+      ctx.stroke();
+    } else if (door.door_type !== 'archway') {
       ctx.beginPath();
       ctx.arc(p1.x, p1.y, spanPx, baseAngle, baseAngle + Math.PI / 2);
       ctx.stroke();
@@ -1715,7 +1823,39 @@ export class FloorPlanView {
     ctx.restore();
   }
 
-  _drawStair(ctx, st, isSelected, floorId = '') {
+  _getVisibleStairsForFloor(targetFloor) {
+    if (!targetFloor || !this.building) return [];
+    const list = (targetFloor.stairs || []).map((st) => ({
+      stair: st,
+      ownerFloor: targetFloor,
+      isIncoming: false,
+    }));
+    for (const fl of this.building.floors || []) {
+      if (fl.id === targetFloor.id) continue;
+      for (const st of fl.stairs || []) {
+        if (st.target_floor_id === targetFloor.id) {
+          list.push({ stair: st, ownerFloor: fl, isIncoming: true });
+        }
+      }
+    }
+    return list;
+  }
+
+  _findStairById(stairId, ownerFloorId = null) {
+    if (!this.building) return null;
+    if (ownerFloorId) {
+      const fl = (this.building.floors || []).find((f) => f.id === ownerFloorId);
+      const st = fl?.stairs?.find((s) => s.id === stairId);
+      if (st) return { stair: st, ownerFloor: fl };
+    }
+    for (const fl of this.building.floors || []) {
+      const st = (fl.stairs || []).find((s) => s.id === stairId);
+      if (st) return { stair: st, ownerFloor: fl };
+    }
+    return null;
+  }
+
+  _drawStair(ctx, st, isSelected, ownerFloorId = '', isIncoming = false) {
     const sp = this.worldToScreen(st.position);
     const wPx = st.width_m * this.zoom;
     const lPx = st.length_m * this.zoom;
@@ -1724,9 +1864,10 @@ export class FloorPlanView {
     ctx.translate(sp.x, sp.y);
     ctx.rotate((-(st.rotation_deg || 0) * Math.PI) / 180);
 
-    ctx.fillStyle = 'rgba(139, 92, 246, 0.28)';
-    ctx.strokeStyle = isSelected ? '#ffffff' : '#a78bfa';
+    ctx.fillStyle = isIncoming ? 'rgba(56, 189, 248, 0.22)' : 'rgba(139, 92, 246, 0.28)';
+    ctx.strokeStyle = isSelected ? '#ffffff' : isIncoming ? '#38bdf8' : '#a78bfa';
     ctx.lineWidth = isSelected ? 2.5 : 1.8;
+    if (isIncoming) ctx.setLineDash([5, 3]);
 
     if (st.stair_type === 'spiral') {
       const r = Math.max(wPx, lPx) / 2;
@@ -1820,9 +1961,11 @@ export class FloorPlanView {
     ctx.save();
     ctx.font = '600 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#e9d5ff';
-    const labelTxt = st.target_floor_id
-      ? `${this.viewAllLayers ? `${floorId} ` : ''}→ ${st.target_floor_id}`
+    ctx.fillStyle = isIncoming ? '#bae6fd' : '#e9d5ff';
+    const labelTxt = isIncoming
+      ? `← From ${ownerFloorId}`
+      : st.target_floor_id
+      ? `${this.viewAllLayers ? `${ownerFloorId} ` : ''}→ ${st.target_floor_id}`
       : st.label;
     ctx.fillText(labelTxt, sp.x, sp.y + Math.max(wPx, st.stair_type === 'spiral' ? lPx : wPx) / 2 + 13);
     ctx.restore();
