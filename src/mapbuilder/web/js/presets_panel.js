@@ -1,5 +1,6 @@
 /* Right-side Panel renderers: Inspector, Presets & OOB, Layers, and Live Location Tester */
 
+import { getFloorLayerColor } from './floorplan_view.js';
 import { computeBuildingFrame, distance2D, gpsPolygonAreaSqM, polygonArea2D } from './geo.js';
 import { formatArea, formatLength, parseLengthToMeters, slugifyZoneId, uid } from './units.js';
 
@@ -33,6 +34,45 @@ function renderInspectorTab(container, ctx) {
   }
 
   if (!selected) {
+    let elevationStackHtml = '';
+    if (ctx.viewMode === 'floorplan' && activeBuilding?.floors?.length) {
+      const sortedAsc = [...activeBuilding.floors].sort((a, b) => a.level_index - b.level_index);
+      const sortedDesc = [...sortedAsc].reverse();
+      const rows = sortedDesc
+        .map((fl) => {
+          const idx = sortedAsc.findIndex((x) => x.id === fl.id);
+          const col = getFloorLayerColor(fl, idx);
+          const isCur = activeFloor && fl.id === activeFloor.id;
+          const secSummary = (fl.sections || []).length
+            ? `<div class="elev-secs">${fl.sections
+                .map((s) => `${esc(s.name)}: ~${esc(formatLength(s.ceiling_height_m, displayUnit))}`)
+                .join(' • ')}</div>`
+            : '';
+          return `
+            <div class="elev-level ${isCur ? 'active' : ''}" data-stack-floor="${esc(fl.id)}" style="border-left-color:${col}">
+              <div>
+                <strong>${esc(fl.id)}</strong> <span class="muted">${esc(fl.name)}</span>
+                ${secSummary}
+              </div>
+              <div style="text-align:right;white-space:nowrap;">
+                <div>+${esc(formatLength(fl.elevation_m, displayUnit))}</div>
+                <div class="muted" style="font-size:10px;">Ceil ${esc(formatLength(fl.ceiling_height_m, displayUnit))}</div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+      elevationStackHtml = `
+        <div class="card">
+          <div class="card-title">
+            Elevation Stack
+            <button id="btnStackAddFloor" class="btn btn-primary btn-sm">+ Add Floor</button>
+          </div>
+          <div class="elev-stack">${rows}</div>
+        </div>
+      `;
+    }
+
     const floorSettingsHtml =
       ctx.viewMode === 'floorplan' && activeFloor && activeBuilding
         ? `
@@ -71,6 +111,7 @@ function renderInspectorTab(container, ctx) {
         : '';
 
     container.innerHTML = `
+      ${elevationStackHtml}
       ${floorSettingsHtml}
       <div class="card">
         <div class="card-title">Map Settings <span class="badge badge-blue">${esc(doc.map_kind === 'hybrid' ? 'Hybrid GPS' : 'Indoor Only')}</span></div>
@@ -92,6 +133,12 @@ function renderInspectorTab(container, ctx) {
         <button id="btnDeleteMap" class="btn btn-danger btn-sm">Delete Map</button>
       </div>
     `;
+    container.querySelectorAll('[data-stack-floor]').forEach((el) => {
+      el.addEventListener('click', () => ctx.onSelectFloor?.(el.dataset.stackFloor));
+    });
+    container.querySelector('#btnStackAddFloor')?.addEventListener('click', () => {
+      ctx.onOpenAddFloorModal?.();
+    });
     if (ctx.viewMode === 'floorplan' && activeFloor && activeBuilding) {
       container.querySelector('#flName').addEventListener('change', (e) => {
         activeFloor.name = e.target.value.trim() || activeFloor.id;
@@ -416,8 +463,9 @@ function renderInspectorTab(container, ctx) {
         </div>
         <p class="muted">Tip: Click <strong>Split Wall</strong> to make just one section of a wall an Open Loft.</p>
         <div class="field-row">
+          <button id="btnToggleLoft" class="btn btn-sm">${wall.wall_type === 'loft_open' ? 'Make Solid Wall' : 'Make Open Loft'}</button>
           <button id="btnSplitWall" class="btn btn-sm">Split Wall</button>
-          <button id="btnDeleteWall" class="btn btn-danger btn-sm">Delete Wall</button>
+          <button id="btnDeleteWall" class="btn btn-danger btn-sm">Delete</button>
         </div>
       </div>
     `;
@@ -458,6 +506,16 @@ function renderInspectorTab(container, ctx) {
     });
     container.querySelector('#wallBlocksIr').addEventListener('change', (e) => {
       wall.blocks_ir = e.target.checked;
+      ctx.onMutate(true);
+    });
+    container.querySelector('#btnToggleLoft').addEventListener('click', () => {
+      if (wall.wall_type === 'loft_open') {
+        wall.wall_type = 'interior';
+        wall.blocks_ir = true;
+      } else {
+        wall.wall_type = 'loft_open';
+        wall.blocks_ir = false;
+      }
       ctx.onMutate(true);
     });
     container.querySelector('#btnSplitWall').addEventListener('click', () => {
@@ -520,6 +578,10 @@ function renderInspectorTab(container, ctx) {
             </select>
           </div>
         </div>
+        <div class="field">
+          <label>Ceiling Height Override (optional — e.g. 14' vaulted)</label>
+          <input id="roomCeil" type="text" value="${room.ceiling_height_m ? esc(formatLength(room.ceiling_height_m, displayUnit)) : ''}" placeholder="Inherit floor/section height" />
+        </div>
         <div class="field checkbox-field">
           <label><input id="roomAllowed" type="checkbox" ${room.allowed_by_default ? 'checked' : ''} /> Allowed by Default (can override per Preset)</label>
         </div>
@@ -545,6 +607,19 @@ function renderInspectorTab(container, ctx) {
       room.audio_profile = e.target.value;
       ctx.onMutate(true);
     });
+    container.querySelector('#roomCeil').addEventListener('change', (e) => {
+      const raw = e.target.value.trim();
+      if (!raw) {
+        room.ceiling_height_m = null;
+        ctx.onMutate(true);
+        return;
+      }
+      const m = parseLengthToMeters(raw, displayUnit);
+      if (m !== null && m >= 1.0) {
+        room.ceiling_height_m = Number(m.toFixed(3));
+        ctx.onMutate(true);
+      }
+    });
     container.querySelector('#roomAllowed').addEventListener('change', (e) => {
       room.allowed_by_default = e.target.checked;
       ctx.onMutate(true);
@@ -561,26 +636,56 @@ function renderInspectorTab(container, ctx) {
   if (selected.type === 'door' && activeFloor) {
     const door = activeFloor.doors.find((d) => d.id === selected.id);
     if (!door) return;
+    const isExt = Boolean(door.is_exterior) || door.door_type === 'exterior_entry';
+    const isLocked = Boolean(door.is_locked) || door.door_type === 'locked';
+    const styleVal =
+      door.door_type === 'exterior_entry' || door.door_type === 'locked'
+        ? 'interior'
+        : door.door_type || 'interior';
+    const canFlipSwing = ['interior', 'double_door', 'garage_door'].includes(styleVal);
+    const canFlipHinge = styleVal === 'interior';
+
     container.innerHTML = `
       <div class="card">
-        <div class="card-title">Door / Entryway</div>
+        <div class="card-title">
+          Door / Entryway
+          <div style="display:flex;gap:4px;">
+            <span class="badge ${isExt ? 'badge-green' : 'badge-blue'}">${isExt ? 'Exterior' : 'Interior'}</span>
+            ${isLocked ? '<span class="badge badge-red">Locked</span>' : ''}
+          </div>
+        </div>
         <div class="field">
           <label>Label</label>
           <input id="doorLabel" type="text" value="${esc(door.label)}" />
         </div>
         <div class="field">
-          <label>Type</label>
+          <label>Door Style</label>
           <select id="doorType">
-            <option value="interior" ${door.door_type === 'interior' ? 'selected' : ''}>Interior Door (Single)</option>
-            <option value="double_door" ${door.door_type === 'double_door' ? 'selected' : ''}>Double Door (Wide 2-Leaf)</option>
-            <option value="exterior_entry" ${door.door_type === 'exterior_entry' ? 'selected' : ''}>Exterior Entryway (Indoor ↔ Outdoor)</option>
-            <option value="archway" ${door.door_type === 'archway' ? 'selected' : ''}>Open Archway (No Door)</option>
-            <option value="locked" ${door.door_type === 'locked' ? 'selected' : ''}>Locked / Blocked</option>
+            <option value="interior" ${styleVal === 'interior' ? 'selected' : ''}>Single Door</option>
+            <option value="double_door" ${styleVal === 'double_door' ? 'selected' : ''}>Double Door (Wide 2-Leaf)</option>
+            <option value="sliding_door" ${styleVal === 'sliding_door' ? 'selected' : ''}>Sliding Glass Door</option>
+            <option value="garage_door" ${styleVal === 'garage_door' ? 'selected' : ''}>Garage Door (Overhead)</option>
+            <option value="archway" ${styleVal === 'archway' ? 'selected' : ''}>Open Archway (No Door)</option>
           </select>
         </div>
         <div class="field">
           <label>Width</label>
           <input id="doorWidth" type="text" value="${esc(formatLength(door.width_m, displayUnit))}" />
+        </div>
+        ${
+          canFlipSwing
+            ? `
+        <div class="field-row">
+          <button id="btnFlipSwing" class="btn btn-sm">${styleVal === 'garage_door' ? 'Flip Track Side' : 'Flip Swing In/Out'}</button>
+          ${canFlipHinge ? '<button id="btnFlipHinge" class="btn btn-sm">Flip Hinge L/R</button>' : ''}
+        </div>`
+            : ''
+        }
+        <div class="field checkbox-field">
+          <label><input id="doorExterior" type="checkbox" ${isExt ? 'checked' : ''} /> Exterior Wall (Indoor ↔ Outdoor)</label>
+        </div>
+        <div class="field checkbox-field">
+          <label style="color:#fca5a5;"><input id="doorLocked" type="checkbox" ${isLocked ? 'checked' : ''} /> Locked / Blocked (Red Padlock)</label>
         </div>
         <button id="btnDeleteDoor" class="btn btn-danger btn-sm">Delete Door</button>
       </div>
@@ -590,19 +695,47 @@ function renderInspectorTab(container, ctx) {
       ctx.onMutate(true);
     });
     container.querySelector('#doorType').addEventListener('change', (e) => {
-      const prev = door.door_type;
-      door.door_type = e.target.value;
-      if (door.door_type === 'double_door' && prev !== 'double_door' && door.width_m < 1.5) {
-        door.width_m = 1.8288; // 6 ft default for double door
-      }
+      const next = e.target.value;
+      door.door_type = next;
+      const defaults = {
+        interior: 0.9144,
+        double_door: 1.8288,
+        sliding_door: 1.8288,
+        garage_door: 4.8768,
+        archway: 1.2192,
+      };
+      if (defaults[next]) door.width_m = defaults[next];
       ctx.onMutate(true);
     });
     container.querySelector('#doorWidth').addEventListener('change', (e) => {
       const m = parseLengthToMeters(e.target.value, displayUnit);
-      if (m && m >= 0.3 && m <= 8) {
+      if (m && m >= 0.3 && m <= 12) {
         door.width_m = Number(m.toFixed(4));
         ctx.onMutate(true);
       }
+    });
+    container.querySelector('#btnFlipSwing')?.addEventListener('click', () => {
+      door.swing_side = door.swing_side === -1 ? 1 : -1;
+      ctx.onMutate(true);
+    });
+    container.querySelector('#btnFlipHinge')?.addEventListener('click', () => {
+      door.hinge_side = door.hinge_side === 'end' ? 'start' : 'end';
+      ctx.onMutate(true);
+    });
+    container.querySelector('#doorExterior').addEventListener('change', (e) => {
+      door.is_exterior = e.target.checked;
+      if (door.door_type === 'exterior_entry' && !door.is_exterior) {
+        door.door_type = 'interior';
+      }
+      ctx.onMutate(true);
+    });
+    container.querySelector('#doorLocked').addEventListener('change', (e) => {
+      door.is_locked = e.target.checked;
+      door.is_open = !door.is_locked;
+      if (door.door_type === 'locked' && !door.is_locked) {
+        door.door_type = 'interior';
+      }
+      ctx.onMutate(true);
     });
     container.querySelector('#btnDeleteDoor').addEventListener('click', () => {
       activeFloor.doors = activeFloor.doors.filter((d) => d.id !== door.id);
@@ -790,14 +923,13 @@ function renderInspectorTab(container, ctx) {
     });
     container.querySelector('#stairTarget').addEventListener('change', (e) => {
       if (e.target.value === '__ADD_NEW_FLOOR__') {
-        const newFloorId = ctx.onAddFloorAndReturnId?.();
-        if (newFloorId) {
-          stair.target_floor_id = newFloorId;
-          stair.label = `Stairs to ${newFloorId}`;
-          ctx.onMutate(true);
-        } else {
-          ctx.onMutate(false);
-        }
+        ctx.onOpenAddFloorModal?.((newFloorId) => {
+          if (newFloorId) {
+            stair.target_floor_id = newFloorId;
+            stair.label = `Stairs to ${newFloorId}`;
+            ctx.onMutate(true);
+          }
+        });
         return;
       }
       stair.target_floor_id = e.target.value;

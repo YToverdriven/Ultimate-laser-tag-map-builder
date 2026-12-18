@@ -40,7 +40,15 @@ WallType = Literal[
     "loft_railing",
 ]
 WallSource = Literal["manual", "footprint", "lidar_scan"]
-DoorType = Literal["interior", "double_door", "exterior_entry", "archway", "locked"]
+DoorType = Literal[
+    "interior",
+    "double_door",
+    "sliding_door",
+    "garage_door",
+    "exterior_entry",
+    "archway",
+    "locked",
+]
 StairType = Literal["stairs", "spiral", "curved", "ramp", "ladder", "elevator"]
 NavNodeType = Literal["waypoint", "door", "exterior_entry", "stair", "room_center"]
 NavEdgeType = Literal["walk", "door", "stair", "exterior_transition"]
@@ -114,8 +122,12 @@ class DoorOpening(BaseModel):
     id: str = Field(default_factory=lambda: new_id("door"))
     wall_id: str
     offset_ratio: float = Field(default=0.5, ge=0.02, le=0.98)
-    width_m: float = Field(default=0.9144, ge=0.3, le=8.0)  # 36 inches default
+    width_m: float = Field(default=0.9144, ge=0.3, le=12.0)  # 36 inches default
     door_type: DoorType = "interior"
+    swing_side: Literal[1, -1] = 1
+    hinge_side: Literal["start", "end"] = "start"
+    is_exterior: bool = False
+    is_locked: bool = False
     label: str = ""
     is_open: bool = True
 
@@ -179,6 +191,7 @@ class RoomZone(BaseModel):
     polygon: list[Point2D] = Field(default_factory=list)
     environment: EnvironmentType = "indoor"
     audio_profile: AudioProfile = "indoor_room"
+    ceiling_height_m: float | None = Field(default=None, ge=1.0, le=30.0)
     allowed_by_default: bool = True
     color: str = "#38bdf8"
     notes: str = ""

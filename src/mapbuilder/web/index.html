@@ -117,6 +117,9 @@
             </button>
           </div>
           <div class="subbar-right">
+            <button id="btnPeekBelow" class="btn btn-sm" title="Show a faint non-editable trace of ONLY the floor directly below to align walls &amp; stairs">
+              <span data-icon="onion"></span> Peek Below
+            </button>
             <button id="btnSatUnderlay" class="btn btn-sm" title="Toggle semi-transparent satellite imagery underneath floor plan">
               <span data-icon="satelliteOverlay"></span> Sat Underlay
             </button>
@@ -199,6 +202,55 @@
       <div class="modal-actions">
         <button id="btnCancelNewMap" class="btn">Cancel</button>
         <button id="btnConfirmNewMap" class="btn btn-primary">Create Map</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Smart Add Floor Layer -->
+  <div id="modalAddFloor" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Add Floor Layer</h3>
+      <div class="field">
+        <label>Quick Presets</label>
+        <div class="preset-chips" id="floorPresetChips">
+          <button type="button" class="btn btn-sm" data-fl-preset="B1" data-fl-name="Basement" data-fl-idx="-1">Basement (B1)</button>
+          <button type="button" class="btn btn-sm" data-fl-preset="2F" data-fl-name="2nd Floor" data-fl-idx="1">2nd Floor (2F)</button>
+          <button type="button" class="btn btn-sm" data-fl-preset="3F" data-fl-name="3rd Floor" data-fl-idx="2">3rd Floor (3F)</button>
+          <button type="button" class="btn btn-sm" data-fl-preset="4F" data-fl-name="4th Floor" data-fl-idx="3">4th Floor (4F)</button>
+          <button type="button" class="btn btn-sm" data-fl-preset="ROOF" data-fl-name="Roof Deck" data-fl-idx="99">Roof Deck</button>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Floor ID</label>
+          <input id="addFloorId" type="text" placeholder="e.g. 2F" maxlength="16" />
+        </div>
+        <div class="field">
+          <label>Floor Name</label>
+          <input id="addFloorName" type="text" placeholder="e.g. 2nd Floor" />
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Starting Elevation (<span id="addFloorUnit1">ft</span>)</label>
+          <input id="addFloorElev" type="text" value="10'" />
+        </div>
+        <div class="field">
+          <label>Height to Ceiling / Next (<span id="addFloorUnit2">ft</span>)</label>
+          <input id="addFloorCeil" type="text" value="9'" />
+        </div>
+      </div>
+      <div class="field">
+        <label>Starting Footprint / Shape</label>
+        <select id="addFloorStarter">
+          <option value="partial_loft">Partial / Loft / Split-Level (Peek floor below &amp; draw Floor Area)</option>
+          <option value="copy_below">Same Footprint as Floor Below (Copy exterior walls)</option>
+          <option value="blank">Blank Floor (Start from scratch)</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button id="btnCancelAddFloor" class="btn">Cancel</button>
+        <button id="btnConfirmAddFloor" class="btn btn-primary">Create Floor</button>
       </div>
     </div>
   </div>

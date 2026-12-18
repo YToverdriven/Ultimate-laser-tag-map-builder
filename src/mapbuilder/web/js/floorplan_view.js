@@ -55,6 +55,10 @@ export class FloorPlanView {
     this.displayUnit = 'ft';
     this.gridSnapM = 0.3048; // 1 ft default
     this.viewAllLayers = false;
+    this.peekBelow = false;
+    this.autoWallsOnSection = true;
+    this.placeDoorStyle = 'interior';
+    this.placeDoorLocked = false;
 
     // Satellite Underlay state
     this.showSatUnderlay = false;
@@ -147,6 +151,42 @@ export class FloorPlanView {
     this.render();
   }
 
+  setPeekBelow(enabled) {
+    this.peekBelow = Boolean(enabled);
+    this.render();
+  }
+
+  _getFloorDirectlyBelow() {
+    if (!this.building?.floors?.length || !this.floor) return null;
+    const sorted = [...this.building.floors].sort((a, b) => a.level_index - b.level_index);
+    const idx = sorted.findIndex((f) => f.id === this.floor.id);
+    return idx > 0 ? sorted[idx - 1] : null;
+  }
+
+  _isExteriorWallPoint(wall, pt) {
+    if (!wall) return false;
+    if (wall.wall_type === 'exterior' || wall.source === 'footprint') return true;
+    const fp = this.building?.footprint_local || [];
+    if (fp.length < 3) return false;
+    // Check if point lies along the outer building perimeter
+    for (let i = 0; i < fp.length; i++) {
+      const a = fp[i];
+      const b = fp[(i + 1) % fp.length];
+      const proj = projectPointOnSegment(pt.x_m, pt.y_m, a.x_m, a.y_m, b.x_m, b.y_m);
+      if (proj.dist <= 0.45) return true;
+    }
+    // Or check normal sides: one side inside footprint, one side outside footprint
+    const dx = wall.end.x_m - wall.start.x_m;
+    const dy = wall.end.y_m - wall.start.y_m;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.05) return false;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const sideA = pointInPolygon2D(pt.x_m + nx * 0.4, pt.y_m + ny * 0.4, fp);
+    const sideB = pointInPolygon2D(pt.x_m - nx * 0.4, pt.y_m - ny * 0.4, fp);
+    return sideA !== sideB;
+  }
+
   setSatelliteUnderlay(enabled, opacity = null) {
     this.showSatUnderlay = Boolean(enabled);
     if (opacity !== null && Number.isFinite(opacity)) {
@@ -209,9 +249,41 @@ export class FloorPlanView {
         notes: '',
       };
       this.floor.sections.push(sec);
+      if (this.autoWallsOnSection) {
+        let addedWalls = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          if (distance2D(a, b) < 0.1) continue;
+          const dup = (this.floor.walls || []).some(
+            (w) =>
+              (distance2D(w.start, a) < 0.12 && distance2D(w.end, b) < 0.12) ||
+              (distance2D(w.start, b) < 0.12 && distance2D(w.end, a) < 0.12)
+          );
+          if (!dup) {
+            this.floor.walls.push({
+              id: uid('wall'),
+              start: { x_m: a.x_m, y_m: a.y_m },
+              end: { x_m: b.x_m, y_m: b.y_m },
+              thickness_m: 0.15,
+              wall_type: 'interior',
+              source: 'manual',
+              label: '',
+              blocks_movement: true,
+              blocks_ir: true,
+              confidence: null,
+            });
+            addedWalls++;
+          }
+        }
+        this.cb.onToast(
+          `Added ${sec.name} + ${addedWalls} editable wall(s). Click any wall to make an Open Loft.`
+        );
+      } else {
+        this.cb.onToast(`Added ${sec.name} (set height in Inspector).`);
+      }
       this.cb.onSelect({ type: 'section', id: sec.id });
       this.cb.onDocMutated(true);
-      this.cb.onToast(`Added ${sec.name} (set height in Inspector).`);
     } else if (tool === 'draw_room') {
       const idx = this.floor.rooms.length + 1;
       const room = {
@@ -343,6 +415,14 @@ export class FloorPlanView {
       }
       for (const s of this.floor.sections || []) {
         candidates.push(...(s.polygon || []));
+      }
+    }
+    if (this.peekBelow && !this.viewAllLayers) {
+      const below = this._getFloorDirectlyBelow();
+      if (below) {
+        for (const w of below.walls || []) candidates.push(w.start, w.end);
+        for (const s of below.sections || []) candidates.push(...(s.polygon || []));
+        for (const st of below.stairs || []) candidates.push(st.position);
       }
     }
     let bestDist = snapTolWorld;
@@ -555,18 +635,37 @@ export class FloorPlanView {
     if (this.tool === 'place_door') {
       const hit = this._findWallNear(rawWorld, 16 / this.zoom);
       if (!hit) {
-        this.cb.onToast('Click directly on a wall to place a door or entryway.', true);
+        this.cb.onToast('Click directly on a wall to place a door.', true);
         return;
       }
-      const isExt = hit.wall.wall_type === 'exterior';
+      const isExt = this._isExteriorWallPoint(hit.wall, { x_m: hit.x_m, y_m: hit.y_m });
+      const style = this.placeDoorStyle || 'interior';
+      const defaultWidths = {
+        interior: 0.9144,      // 3 ft
+        double_door: 1.8288,   // 6 ft
+        sliding_door: 1.8288,  // 6 ft
+        garage_door: 4.8768,   // 16 ft (2-car)
+        archway: 1.2192,       // 4 ft
+      };
+      const defaultLabels = {
+        interior: isExt ? 'Exterior Door' : 'Interior Door',
+        double_door: isExt ? 'Exterior Double Door' : 'Double Door',
+        sliding_door: isExt ? 'Exterior Sliding Door' : 'Sliding Glass Door',
+        garage_door: 'Garage Door',
+        archway: 'Open Archway',
+      };
       const door = {
         id: uid('door'),
         wall_id: hit.wall.id,
         offset_ratio: Number(Math.max(0.05, Math.min(0.95, hit.t)).toFixed(4)),
-        width_m: 0.9144,
-        door_type: isExt ? 'exterior_entry' : 'interior',
-        label: isExt ? 'Exterior Entryway' : 'Interior Door',
-        is_open: true,
+        width_m: defaultWidths[style] || 0.9144,
+        door_type: style,
+        swing_side: 1,
+        hinge_side: 'start',
+        is_exterior: isExt,
+        is_locked: Boolean(this.placeDoorLocked),
+        label: defaultLabels[style] || 'Door',
+        is_open: !this.placeDoorLocked,
       };
       this.floor.doors.push(door);
       this.cb.onSelect({ type: 'door', id: door.id });
@@ -1116,6 +1215,47 @@ export class FloorPlanView {
       return;
     }
 
+    if (this.tool === 'place_door') {
+      const opts = [
+        ['interior', 'Single'],
+        ['double_door', 'Double'],
+        ['sliding_door', 'Sliding'],
+        ['garage_door', 'Garage'],
+        ['archway', 'Archway'],
+      ];
+      const btns = opts
+        .map(
+          ([id, lbl]) =>
+            `<button type="button" class="btn btn-sm ${
+              this.placeDoorStyle === id ? 'active' : ''
+            }" data-door-style="${id}">${lbl}</button>`
+        )
+        .join('');
+      this.cb.onOverlayBar({
+        html: `
+          <span><strong>Add Door</strong> (auto-detects exterior walls):</span>
+          ${btns}
+          <label class="inline-label" style="color:#fca5a5;">
+            <input id="chkPlaceLocked" type="checkbox" ${this.placeDoorLocked ? 'checked' : ''} /> Locked
+          </label>
+        `,
+        bind: (el) => {
+          el.querySelectorAll('[data-door-style]').forEach((b) => {
+            b.addEventListener('click', () => {
+              this.placeDoorStyle = b.dataset.doorStyle;
+              this._updateFloatingBar();
+              this.render();
+            });
+          });
+          el.querySelector('#chkPlaceLocked')?.addEventListener('change', (e) => {
+            this.placeDoorLocked = e.target.checked;
+            this.render();
+          });
+        },
+      });
+      return;
+    }
+
     if (this.tool === 'draw_room' || this.tool === 'draw_oob' || this.tool === 'draw_section') {
       const label =
         this.tool === 'draw_section'
@@ -1126,14 +1266,24 @@ export class FloorPlanView {
       const cnt = this.draftPoly.length;
       const areaTxt =
         cnt >= 3 ? ` • ${formatArea(polygonArea2D(this.draftPoly), this.displayUnit)}` : '';
+      const autoWallToggle =
+        this.tool === 'draw_section'
+          ? `<label class="inline-label"><input id="chkAutoWalls" type="checkbox" ${
+              this.autoWallsOnSection ? 'checked' : ''
+            } /> Auto-Walls</label>`
+          : '';
       this.cb.onOverlayBar({
         html: `
           <span><strong>${label}</strong> (${cnt} pts${areaTxt})</span>
+          ${autoWallToggle}
           <button id="btnFpUndoPt" class="btn btn-sm" ${cnt === 0 ? 'disabled' : ''}>Undo Point</button>
           <button id="btnFpFinish" class="btn btn-primary btn-sm" ${cnt < 3 ? 'disabled' : ''}>Finish Shape</button>
           <button id="btnFpCancel" class="btn btn-sm">Cancel</button>
         `,
         bind: (el) => {
+          el.querySelector('#chkAutoWalls')?.addEventListener('change', (e) => {
+            this.autoWallsOnSection = e.target.checked;
+          });
           el.querySelector('#btnFpUndoPt')?.addEventListener('click', () => this.undoLastDraftPoint());
           el.querySelector('#btnFpFinish')?.addEventListener('click', () => this.finishDraft());
           el.querySelector('#btnFpCancel')?.addEventListener('click', () => this.cancelDraft());
@@ -1295,6 +1445,35 @@ export class FloorPlanView {
       }
     }
 
+    // 1b. Optional "Peek Below" dim non-interactive reference of ONLY the single floor directly beneath
+    if (this.peekBelow && !this.viewAllLayers) {
+      const below = this._getFloorDirectlyBelow();
+      if (below) {
+        ctx.save();
+        ctx.globalAlpha = 0.24;
+        for (const sec of below.sections || []) {
+          this._drawPoly(ctx, sec.polygon, {
+            stroke: '#94a3b8',
+            fill: 'rgba(148, 163, 184, 0.08)',
+            lineWidth: 1.5,
+            dash: [4, 4],
+          });
+        }
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        for (const bw of below.walls || []) {
+          const a = this.worldToScreen(bw.start);
+          const b = this.worldToScreen(bw.end);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
     // 2. Determine which floor(s) to render:
     // Strict isolation when a single layer is active; all color-coded layers ONLY when viewAllLayers === true!
     const sortedFloors = [...(this.building.floors || [])].sort(
@@ -1390,12 +1569,15 @@ export class FloorPlanView {
         );
         ctx.font = '10px sans-serif';
         ctx.fillStyle = '#93a4bc';
+        const ceilNote = room.ceiling_height_m
+          ? ` • Ceil ${formatLength(room.ceiling_height_m, this.displayUnit)}`
+          : '';
         const tag = isBlocked
           ? 'OUT OF BOUNDS'
           : `${room.environment.toUpperCase()} • ${formatArea(
               polygonArea2D(room.polygon),
               this.displayUnit
-            )}`;
+            )}${ceilNote}`;
         ctx.fillText(tag, center.x, center.y + 11);
         ctx.restore();
 
@@ -1531,13 +1713,27 @@ export class FloorPlanView {
     }
 
     if (this.tool === 'place_door' && this.hoverDoorPreview) {
+      const isExt = this._isExteriorWallPoint(this.hoverDoorPreview.wall, {
+        x_m: this.hoverDoorPreview.x_m,
+        y_m: this.hoverDoorPreview.y_m,
+      });
+      const previewWidths = {
+        interior: 0.9144,
+        double_door: 1.8288,
+        sliding_door: 1.8288,
+        garage_door: 4.8768,
+        archway: 1.2192,
+      };
       this._drawDoor(
         ctx,
         {
           offset_ratio: this.hoverDoorPreview.t,
-          width_m: 0.9144,
-          door_type:
-            this.hoverDoorPreview.wall.wall_type === 'exterior' ? 'exterior_entry' : 'interior',
+          width_m: previewWidths[this.placeDoorStyle] || 0.9144,
+          door_type: this.placeDoorStyle || 'interior',
+          swing_side: 1,
+          hinge_side: 'start',
+          is_exterior: isExt,
+          is_locked: Boolean(this.placeDoorLocked),
         },
         this.hoverDoorPreview.wall,
         true
@@ -1772,23 +1968,32 @@ export class FloorPlanView {
 
     const cx = wall.start.x_m + dx * door.offset_ratio;
     const cy = wall.start.y_m + dy * door.offset_ratio;
-    const half = Math.min(door.width_m / 2, wallLen * 0.45);
+    const half = Math.min(door.width_m / 2, wallLen * 0.48);
 
     const p1 = this.worldToScreen({ x_m: cx - ux * half, y_m: cy - uy * half });
     const p2 = this.worldToScreen({ x_m: cx + ux * half, y_m: cy + uy * half });
+    const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
 
-    const color =
-      door.door_type === 'exterior_entry'
-        ? '#10b981'
-        : door.door_type === 'locked'
-        ? '#ef4444'
-        : door.door_type === 'archway'
-        ? '#a78bfa'
-        : door.door_type === 'double_door'
-        ? '#38bdf8'
-        : '#f59e0b';
+    const isLocked = Boolean(door.is_locked) || door.door_type === 'locked';
+    const isExterior = Boolean(door.is_exterior) || door.door_type === 'exterior_entry';
+    const swingSide = door.swing_side === -1 ? -1 : 1;
+    const hingeEnd = door.hinge_side === 'end';
+
+    let color = '#f59e0b';
+    if (isLocked) color = '#ef4444';
+    else if (isExterior) color = '#10b981';
+    else if (door.door_type === 'archway') color = '#a78bfa';
+    else if (door.door_type === 'double_door') color = '#38bdf8';
+    else if (door.door_type === 'sliding_door') color = '#22d3ee';
+    else if (door.door_type === 'garage_door') color = '#fb923c';
+
+    const spanPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const baseAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    const perpX = -Math.sin(baseAngle) * swingSide;
+    const perpY = Math.cos(baseAngle) * swingSide;
 
     ctx.save();
+    // Clear wall opening
     ctx.strokeStyle = '#0c1118';
     ctx.lineWidth = Math.max(6, (wall.thickness_m || 0.15) * this.zoom + 3);
     ctx.beginPath();
@@ -1796,30 +2001,148 @@ export class FloorPlanView {
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
 
-    ctx.strokeStyle = isSelected ? '#ffffff' : color;
+    ctx.strokeStyle = isSelected && !isLocked ? '#ffffff' : color;
     ctx.lineWidth = isSelected ? 3 : 2.2;
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
 
-    const spanPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const baseAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    if (door.door_type === 'archway') {
+      // Open archway: dashed threshold + jamb end ticks
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+      const tick = 5;
+      ctx.beginPath();
+      ctx.moveTo(p1.x - perpX * tick, p1.y - perpY * tick);
+      ctx.lineTo(p1.x + perpX * tick, p1.y + perpY * tick);
+      ctx.moveTo(p2.x - perpX * tick, p2.y - perpY * tick);
+      ctx.lineTo(p2.x + perpX * tick, p2.y + perpY * tick);
+      ctx.stroke();
+    } else if (door.door_type === 'sliding_door') {
+      // Sliding glass door: two overlapping offset glass panels
+      const off = 3.2;
+      const uxScr = Math.cos(baseAngle);
+      const uyScr = Math.sin(baseAngle);
+      const overlap = spanPx * 0.56;
+      ctx.beginPath();
+      // Panel 1
+      ctx.moveTo(p1.x + perpX * off, p1.y + perpY * off);
+      ctx.lineTo(p1.x + uxScr * overlap + perpX * off, p1.y + uyScr * overlap + perpY * off);
+      // Panel 2
+      ctx.moveTo(p2.x - perpX * off, p2.y - perpY * off);
+      ctx.lineTo(p2.x - uxScr * overlap - perpX * off, p2.y - uyScr * overlap - perpY * off);
+      ctx.stroke();
+    } else if (door.door_type === 'garage_door') {
+      // Garage door: heavy double threshold + dashed overhead roll-up track box
+      const off = 3;
+      ctx.beginPath();
+      ctx.moveTo(p1.x - perpX * off, p1.y - perpY * off);
+      ctx.lineTo(p2.x - perpX * off, p2.y - perpY * off);
+      ctx.moveTo(p1.x + perpX * off, p1.y + perpY * off);
+      ctx.lineTo(p2.x + perpX * off, p2.y + perpY * off);
+      ctx.stroke();
 
-    if (door.door_type === 'double_door') {
-      // Two opposing half-width swing arcs meeting cleanly in the center
+      const trackDepth = Math.min(spanPx * 0.42, 2.2 * this.zoom);
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p1.x + perpX * trackDepth, p1.y + perpY * trackDepth);
+      ctx.lineTo(p2.x + perpX * trackDepth, p2.y + perpY * trackDepth);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+      ctx.restore();
+    } else if (door.door_type === 'double_door') {
+      // Double door: two opposing half-width leaves & swing arcs toward swingSide
       const leafR = spanPx / 2;
+      const leaf1End = { x: p1.x + perpX * leafR, y: p1.y + perpY * leafR };
+      const leaf2End = { x: p2.x + perpX * leafR, y: p2.y + perpY * leafR };
+      // Leaves
       ctx.beginPath();
-      ctx.arc(p1.x, p1.y, leafR, baseAngle, baseAngle + Math.PI / 2);
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(leaf1End.x, leaf1End.y);
+      ctx.moveTo(p2.x, p2.y);
+      ctx.lineTo(leaf2End.x, leaf2End.y);
+      ctx.stroke();
+      // Swing arcs
+      ctx.save();
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      if (swingSide === 1) {
+        ctx.arc(p1.x, p1.y, leafR, baseAngle, baseAngle + Math.PI / 2, false);
+      } else {
+        ctx.arc(p1.x, p1.y, leafR, baseAngle, baseAngle - Math.PI / 2, true);
+      }
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(p2.x, p2.y, leafR, baseAngle + Math.PI / 2, baseAngle + Math.PI);
+      if (swingSide === 1) {
+        ctx.arc(p2.x, p2.y, leafR, baseAngle + Math.PI / 2, baseAngle + Math.PI, false);
+      } else {
+        ctx.arc(p2.x, p2.y, leafR, baseAngle - Math.PI / 2, baseAngle - Math.PI, true);
+      }
       ctx.stroke();
-    } else if (door.door_type !== 'archway') {
+      ctx.restore();
+    } else {
+      // Single door (interior / exterior_entry / locked single)
+      const hinge = hingeEnd ? p2 : p1;
+      const leafEnd = { x: hinge.x + perpX * spanPx, y: hinge.y + perpY * spanPx };
+      // Leaf line
       ctx.beginPath();
-      ctx.arc(p1.x, p1.y, spanPx, baseAngle, baseAngle + Math.PI / 2);
+      ctx.moveTo(hinge.x, hinge.y);
+      ctx.lineTo(leafEnd.x, leafEnd.y);
       ctx.stroke();
+      // Swing arc
+      const startAng = hingeEnd ? baseAngle + Math.PI : baseAngle;
+      const endAng = Math.atan2(leafEnd.y - hinge.y, leafEnd.x - hinge.x);
+      // Choose shortest quarter-circle direction from startAng to endAng
+      let delta = endAng - startAng;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      ctx.save();
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(hinge.x, hinge.y, spanPx, startAng, startAng + delta, delta < 0);
+      ctx.stroke();
+      ctx.restore();
     }
+
+    // Exterior badge accent on selected door
+    if (isExterior && !isLocked && isSelected) {
+      this._drawDimensionPill(ctx, mid.x, mid.y - 16, 'EXTERIOR', '#059669');
+    }
+
+    // Red Padlock symbol on locked/blocked doors
+    if (isLocked) {
+      ctx.save();
+      ctx.translate(mid.x, mid.y);
+      // Dark circular backing
+      ctx.fillStyle = '#0c1118';
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Shackle
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, -2, 3, Math.PI, 0, false);
+      ctx.stroke();
+      // Lock body
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-4.5, -1.5, 9, 6.5);
+      // Keyhole dot
+      ctx.fillStyle = '#0c1118';
+      ctx.beginPath();
+      ctx.arc(0, 1.8, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 

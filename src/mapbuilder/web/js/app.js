@@ -6,7 +6,7 @@ import { computeBuildingFrame, distance2D, localPolygonToGps, squareLocalPolygon
 import { ICONS } from './icons.js';
 import { renderSidePanel } from './presets_panel.js';
 import { SatelliteView } from './satellite_view.js';
-import { uid } from './units.js';
+import { formatLength, parseLengthToMeters, uid } from './units.js';
 
 const SAT_TOOLS = [
   { id: 'select', icon: 'select', shortLabel: 'Select', label: 'Select / Edit Vertices (V)', hint: 'Click any building to open its floor plan menu, or drag corners to adjust.' },
@@ -25,9 +25,9 @@ const FLOOR_TOOLS = [
   { id: 'select', icon: 'select', shortLabel: 'Select', label: 'Select / Adjust (V)', hint: 'Click any wall, floor section, room, door, or staircase. Drag handles to adjust.' },
   { divider: true },
   { id: 'draw_wall', icon: 'wall', shortLabel: 'Draw Wall', label: 'Draw Wall (W)', hint: 'Click to draw walls with live measurements. Hold Shift for 45°/90° snap or type exact length.' },
-  { id: 'draw_section', icon: 'floorArea', shortLabel: 'Floor Area', label: 'Draw Floor Layer Area (F)', hint: 'Draw a floor section polygon for this layer (set unique ceiling/floor heights per section).' },
+  { id: 'draw_section', icon: 'floorArea', shortLabel: 'Floor Area', label: 'Draw Floor Layer Area (F)', hint: 'Draw an upper-floor deck, loft, or split-height floor section (1F uses the building footprint automatically).' },
   { id: 'draw_room', icon: 'room', shortLabel: 'Draw Room', label: 'Draw Room Polygon (R)', hint: 'Click room corners (snaps to walls) to define a named indoor/outdoor room zone.' },
-  { id: 'place_door', icon: 'door', shortLabel: 'Add Door', label: 'Add Door / Entryway (D)', hint: 'Click on any wall to snap an interior door or exterior indoor↔outdoor entryway.' },
+  { id: 'place_door', icon: 'door', shortLabel: 'Add Door', label: 'Add Door / Entryway (D)', hint: 'Pick Single, Double, Sliding, Garage, or Archway below, then click any wall (auto-detects exterior walls).' },
   { id: 'place_stair', icon: 'stairs', shortLabel: 'Add Stairs', label: 'Add Staircase (S)', hint: 'Click start point (bottom) then end point (top) to place stairs. Automatically appears on both connected floors.' },
   { id: 'edit_bounds', icon: 'editBounds', shortLabel: 'Edit Bounds', label: 'Edit Building Boundary (E)', hint: 'Drag building footprint corners over the satellite underlay to adjust exterior bounds.' },
   { id: 'draw_oob', icon: 'oob', shortLabel: 'Floor OOB', label: 'Draw Floor OOB Zone (X)', hint: 'Trace an Out-of-Bounds zone on this floor.' },
@@ -64,6 +64,7 @@ const state = {
   activeBuildingId: null,
   activeFloorId: null,
   viewAllLayers: false,
+  peekBelow: false,
   selected: null,
   dirty: false,
   undoStack: [],
@@ -72,6 +73,7 @@ const state = {
   offlineImageDraftDataUrl: null,
   offlineImageDraftName: '',
   pendingSyncAction: null,
+  pendingAddFloorCallback: null,
 };
 
 let satView = null;
@@ -570,7 +572,7 @@ function renderLayerOverlay() {
     floorView.setViewAllLayers(true);
     renderAll();
   });
-  bar.querySelector('#btnLayerAdd').addEventListener('click', () => addFloorLevel());
+  bar.querySelector('#btnLayerAdd').addEventListener('click', () => openAddFloorModal());
   bar.querySelectorAll('[data-layer-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.viewAllLayers = false;
@@ -664,7 +666,14 @@ function renderAll() {
     onAddPreset: () => addPreset(),
     onDuplicatePreset: () => duplicatePreset(),
     onDeletePreset: () => deletePreset(),
-    onAddFloorAndReturnId: () => addFloorLevel(false),
+    onSelectFloor: (flId) => {
+      state.viewAllLayers = false;
+      state.activeFloorId = flId;
+      state.selected = null;
+      floorView.setViewAllLayers(false);
+      renderAll();
+    },
+    onOpenAddFloorModal: (cb) => openAddFloorModal(cb),
     onDeleteFloor: (flId) => deleteFloorLevel(flId),
     onWallAdjusted: (bldg, fl, change) => promptSyncWallToOtherFloors(bldg, fl, change),
     onStartPresetBoundaryDraw: () => {
@@ -990,37 +999,121 @@ function deletePreset() {
   markDirty(false);
 }
 
-function addFloorLevel(switchToNew = true) {
+function openAddFloorModal(onCreatedCallback = null) {
   const bldg = getActiveBuilding();
-  if (!bldg) return null;
-  const suggested = `${bldg.floors.length + 1}F`;
-  const label = prompt('New floor layer ID (e.g. B1, 2F, 3F, ROOF):', suggested);
-  if (!label || !label.trim()) return null;
-  const cleanId = label.trim().toUpperCase().slice(0, 16);
-  if (bldg.floors.some((f) => f.id === cleanId)) {
-    showToast(`Floor "${cleanId}" already exists.`, true);
-    return null;
+  if (!bldg) return;
+  state.pendingAddFloorCallback = onCreatedCallback || null;
+
+  const sorted = [...(bldg.floors || [])].sort((a, b) => a.level_index - b.level_index);
+  const topFloor = sorted[sorted.length - 1] || null;
+  const nextNum = (topFloor ? Math.max(1, topFloor.level_index + 2) : 2);
+  const suggestedId = `${nextNum}F`;
+  const suggestedName =
+    nextNum === 2 ? '2nd Floor' : nextNum === 3 ? '3rd Floor' : `${nextNum}th Floor`;
+  const unit = state.doc?.display_unit || 'ft';
+  const suggestedElevM = topFloor
+    ? Number(topFloor.elevation_m || 0) + Number(topFloor.ceiling_height_m || 2.7432)
+    : 3.048;
+
+  $('addFloorUnit1').textContent = unit;
+  $('addFloorUnit2').textContent = unit;
+  $('addFloorId').value = suggestedId;
+  $('addFloorName').value = suggestedName;
+  $('addFloorElev').value = formatLength(suggestedElevM, unit);
+  $('addFloorCeil').value = formatLength(2.7432, unit);
+  $('addFloorStarter').value = 'partial_loft';
+  $('modalAddFloor').classList.remove('hidden');
+  $('addFloorId').focus();
+}
+
+function confirmAddFloorFromModal() {
+  const bldg = getActiveBuilding();
+  if (!bldg) return;
+  const rawId = $('addFloorId').value.trim().toUpperCase().slice(0, 16);
+  if (!rawId) {
+    showToast('Enter a floor ID like 2F, 3F, B1, or ROOF.', true);
+    return;
   }
+  if (bldg.floors.some((f) => f.id === rawId)) {
+    showToast(`Floor "${rawId}" already exists.`, true);
+    return;
+  }
+
+  const unit = state.doc?.display_unit || 'ft';
+  const floorName = $('addFloorName').value.trim() || `Floor ${rawId}`;
+  const elevM = parseLengthToMeters($('addFloorElev').value, unit);
+  const ceilM = parseLengthToMeters($('addFloorCeil').value, unit);
+  const starter = $('addFloorStarter').value;
+
   snapshotHistory();
-  const isBasement = cleanId.startsWith('B');
+  const isBasement = rawId.startsWith('B');
+  const isRoof = rawId.includes('ROOF');
   const maxIdx = bldg.floors.reduce((m, f) => Math.max(m, f.level_index), -1);
   const minIdx = bldg.floors.reduce((m, f) => Math.min(m, f.level_index), 0);
   const levelIndex = isBasement ? minIdx - 1 : maxIdx + 1;
-  const isRoof = cleanId.includes('ROOF');
-  const floorName = isBasement
-    ? `Basement (${cleanId})`
-    : isRoof
-    ? 'Roof Deck'
-    : `Floor ${cleanId}`;
 
-  bldg.floors.push(createBlankFloor(cleanId, floorName, levelIndex, isRoof));
-  if (switchToNew) {
-    state.viewAllLayers = false;
-    state.activeFloorId = cleanId;
+  const newFloor = createBlankFloor(rawId, floorName, levelIndex, isRoof);
+  if (elevM !== null) newFloor.elevation_m = Number(elevM.toFixed(3));
+  if (ceilM !== null && ceilM >= 1.0) newFloor.ceiling_height_m = Number(ceilM.toFixed(3));
+
+  if (starter === 'copy_below') {
+    const sorted = [...bldg.floors].sort((a, b) => a.level_index - b.level_index);
+    const refFloor = isBasement ? sorted[0] : sorted[sorted.length - 1];
+    const extWalls = (refFloor?.walls || []).filter(
+      (w) => w.wall_type === 'exterior' || w.source === 'footprint'
+    );
+    if (extWalls.length > 0) {
+      newFloor.walls = extWalls.map((w) => ({
+        ...w,
+        id: uid('wall'),
+        start: { ...w.start },
+        end: { ...w.end },
+      }));
+    } else if (bldg.footprint_local?.length >= 3) {
+      const pts = bldg.footprint_local;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        newFloor.walls.push({
+          id: uid('wall'),
+          start: { x_m: a.x_m, y_m: a.y_m },
+          end: { x_m: b.x_m, y_m: b.y_m },
+          thickness_m: 0.2,
+          wall_type: 'exterior',
+          source: 'footprint',
+          label: '',
+          blocks_movement: true,
+          blocks_ir: true,
+          confidence: null,
+        });
+      }
+    }
   }
+
+  bldg.floors.push(newFloor);
+  const cb = state.pendingAddFloorCallback;
+  state.pendingAddFloorCallback = null;
+  $('modalAddFloor').classList.add('hidden');
+
+  if (cb) {
+    cb(rawId);
+  } else {
+    state.viewAllLayers = false;
+    state.activeFloorId = rawId;
+    floorView.setViewAllLayers(false);
+    if (starter === 'partial_loft') {
+      state.peekBelow = true;
+      $('btnPeekBelow').classList.add('active');
+      floorView.setPeekBelow(true);
+      markDirty(false);
+      setTool('draw_section');
+      showToast(`Added ${rawId} with Peek Below ON — draw its Floor Area over the floor beneath.`);
+      return;
+    }
+  }
+
   markDirty(false);
-  showToast(`Added floor layer ${cleanId}. Use "Floor Area" tool to draw its size & height.`);
-  return cleanId;
+  showToast(`Added floor layer ${rawId} (${floorName}).`);
 }
 
 function deleteFloorLevel(floorId) {
@@ -1368,9 +1461,48 @@ function bindUI() {
 
   // Floorplan subbar
   $('floorBuildingSelect').addEventListener('change', (e) => openBuildingFloorPlan(e.target.value));
-  $('btnAddFloor').addEventListener('click', () => addFloorLevel());
+  $('btnAddFloor').addEventListener('click', () => openAddFloorModal());
   $('btnTraceFootprint').addEventListener('click', () => traceFootprintToWalls());
   $('btnSquareFootprint').addEventListener('click', () => squareCurrentBuildingFootprint());
+
+  $('btnPeekBelow').addEventListener('click', () => {
+    state.peekBelow = !state.peekBelow;
+    $('btnPeekBelow').classList.toggle('active', state.peekBelow);
+    floorView.setPeekBelow(state.peekBelow);
+    showToast(
+      state.peekBelow
+        ? 'Peek Below ON: faint trace of floor directly beneath shown for alignment.'
+        : 'Peek Below OFF: showing active floor only.'
+    );
+  });
+
+  // Smart Add Floor modal
+  $('floorPresetChips').querySelectorAll('[data-fl-preset]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const id = chip.dataset.flPreset;
+      const name = chip.dataset.flName;
+      const idx = parseInt(chip.dataset.flIdx, 10);
+      const unit = state.doc?.display_unit || 'ft';
+      $('addFloorId').value = id;
+      $('addFloorName').value = name;
+      if (id === 'B1') {
+        $('addFloorElev').value = formatLength(-2.7432, unit);
+        $('addFloorCeil').value = formatLength(2.4384, unit);
+      } else if (id === 'ROOF') {
+        const bldg = getActiveBuilding();
+        const top = [...(bldg?.floors || [])].sort((a, b) => a.level_index - b.level_index).pop();
+        const elev = top ? Number(top.elevation_m || 0) + Number(top.ceiling_height_m || 2.7432) : 6.096;
+        $('addFloorElev').value = formatLength(elev, unit);
+      } else {
+        $('addFloorElev').value = formatLength(idx * 3.048, unit);
+      }
+    });
+  });
+  $('btnCancelAddFloor').addEventListener('click', () => {
+    state.pendingAddFloorCallback = null;
+    $('modalAddFloor').classList.add('hidden');
+  });
+  $('btnConfirmAddFloor').addEventListener('click', () => confirmAddFloorFromModal());
 
   $('btnSatUnderlay').addEventListener('click', () => {
     const next = !$('btnSatUnderlay').classList.contains('active');

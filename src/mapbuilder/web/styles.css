@@ -638,6 +638,50 @@ select:focus, input:focus, textarea:focus {
   font-size: 12px;
 }
 
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Mini Side-Profile Elevation Stack Preview */
+.elev-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.elev-level {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border-left: 4px solid var(--primary);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 11.5px;
+}
+
+.elev-level:hover {
+  background: var(--surface-2);
+}
+
+.elev-level.active {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: var(--primary);
+}
+
+.elev-secs {
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
 .toast {
   position: absolute;
   bottom: 14px;

@@ -178,16 +178,43 @@ def test_floor_sections_loft_walls_and_spiral_curved_stairs_roundtrip(tmp_path: 
             "blocks_ir": False,
         }
     )
-    fl2["doors"].append(
-        {
-            "id": "door_double_1",
-            "wall_id": "wall_loft_edge",
-            "offset_ratio": 0.5,
-            "width_m": 1.8288,
-            "door_type": "double_door",
-            "label": "Double Entry",
-        }
+    fl2["doors"].extend(
+        [
+            {
+                "id": "door_double_1",
+                "wall_id": "wall_loft_edge",
+                "offset_ratio": 0.25,
+                "width_m": 1.8288,
+                "door_type": "double_door",
+                "swing_side": -1,
+                "hinge_side": "end",
+                "is_exterior": False,
+                "is_locked": False,
+                "label": "Double Entry",
+            },
+            {
+                "id": "door_garage_ext",
+                "wall_id": "wall_loft_edge",
+                "offset_ratio": 0.55,
+                "width_m": 4.8768,
+                "door_type": "garage_door",
+                "is_exterior": True,
+                "is_locked": False,
+                "label": "Main Garage",
+            },
+            {
+                "id": "door_sliding_locked",
+                "wall_id": "wall_loft_edge",
+                "offset_ratio": 0.85,
+                "width_m": 1.8288,
+                "door_type": "sliding_door",
+                "is_exterior": True,
+                "is_locked": True,
+                "label": "Locked Patio Slider",
+            },
+        ]
     )
+    fl2["rooms"][0]["ceiling_height_m"] = 4.2672  # 14 ft vaulted room override
     fl2["stairs"].extend(
         [
             {
@@ -217,6 +244,11 @@ def test_floor_sections_loft_walls_and_spiral_curved_stairs_roundtrip(tmp_path: 
     assert saved.status_code == 200
     exp = client.get("/api/maps/sample_indoor_arena/export-master").json()
     assert exp["master_summary"]["supports_pathfinding_nav"] is True
-    assert len(exp["master_summary"]["nav_graph"]["nodes"]) > 0
+    nav_nodes = exp["master_summary"]["nav_graph"]["nodes"]
+    assert len(nav_nodes) > 0
+    # Garage door marked is_exterior=True becomes exterior_entry; locked sliding door is excluded
+    node_ids = {n["id"] for n in nav_nodes}
+    assert any("door_garage_ext" in nid and n["node_type"] == "exterior_entry" for n in nav_nodes for nid in [n["id"]])
+    assert not any("door_sliding_locked" in nid for nid in node_ids)
     fl2_summary = next(f for f in exp["master_summary"]["floors"] if f["floor_id"] == "2F")
     assert fl2_summary["section_count"] == 2

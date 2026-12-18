@@ -682,7 +682,7 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
 
             # Door / entryway nodes
             for door in fl.doors:
-                if door.door_type == "locked" or not door.is_open:
+                if door.is_locked or door.door_type == "locked" or not door.is_open:
                     continue
                 wall = wall_by_id.get(door.wall_id)
                 if not wall:
@@ -690,12 +690,14 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                 px = wall.start.x_m + (wall.end.x_m - wall.start.x_m) * door.offset_ratio
                 py = wall.start.y_m + (wall.end.y_m - wall.start.y_m) * door.offset_ratio
                 pt = Point2D(x_m=round(px, 3), y_m=round(py, 3))
+                is_ext = door.is_exterior or door.door_type == "exterior_entry"
                 node = {
                     "id": f"nav_door_{bldg.id}_{fl.id}_{door.id}",
                     "building_id": bldg.id,
                     "floor_id": fl.id,
                     "room_id": None,
-                    "node_type": "exterior_entry" if door.door_type == "exterior_entry" else "door",
+                    "node_type": "exterior_entry" if is_ext else "door",
+                    "door_type": door.door_type,
                     "x_m": pt.x_m,
                     "y_m": pt.y_m,
                     "elevation_m": _elevation_at(pt),
