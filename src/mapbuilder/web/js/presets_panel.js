@@ -838,6 +838,16 @@ function renderInspectorTab(container, ctx) {
       }
     }
     if (!stair) return;
+    const targetFloor = (activeBuilding.floors || []).find(
+      (f) => f.id === stair.target_floor_id
+    );
+    const startElevM =
+      stair.start_elevation_m ?? Number(ownerFloor.elevation_m || 0);
+    const endElevM =
+      stair.end_elevation_m ?? (targetFloor ? Number(targetFloor.elevation_m || 0) : null);
+    const riseM =
+      endElevM !== null ? Math.abs(endElevM - startElevM) : stair.rise_height_m;
+
     const floorOpts = (activeBuilding.floors || [])
       .filter((f) => f.id !== ownerFloor.id)
       .map(
@@ -853,6 +863,12 @@ function renderInspectorTab(container, ctx) {
         <div class="card-title">
           Staircase / Level Link
           <span class="badge badge-purple">${esc(ownerFloor.id)}${stair.target_floor_id ? ` ↔ ${esc(stair.target_floor_id)}` : ''}</span>
+        </div>
+        <div class="muted" style="background:var(--surface);padding:6px 8px;border-radius:5px;border:1px solid var(--border);">
+          <strong>${esc(ownerFloor.id)}</strong> (${esc(formatLength(startElevM, displayUnit))})
+          ↔
+          <strong>${esc(stair.target_floor_id || '?')}</strong> (${endElevM !== null ? esc(formatLength(endElevM, displayUnit)) : '—'})
+          ${riseM !== null && riseM !== undefined ? ` • Rise: <strong>${esc(formatLength(riseM, displayUnit))}</strong>` : ''}
         </div>
         <div class="field">
           <label>Label</label>
@@ -904,8 +920,10 @@ function renderInspectorTab(container, ctx) {
               : ''
           }
         </div>
-        <p class="muted">Tip: Drag purple/blue/amber handles on canvas to resize or rotate directly.</p>
-        <button id="btnDeleteStair" class="btn btn-danger btn-sm">Delete Stairs</button>
+        <div class="field-row">
+          <button id="btnFlipStairDir" class="btn btn-sm">Flip Ends (${esc(ownerFloor.id)} ↔ ${esc(stair.target_floor_id || '?')})</button>
+          <button id="btnDeleteStair" class="btn btn-danger btn-sm">Delete Stairs</button>
+        </div>
       </div>
     `;
     container.querySelector('#stairLabel').addEventListener('change', (e) => {
@@ -921,19 +939,39 @@ function renderInspectorTab(container, ctx) {
       }
       ctx.onMutate(true);
     });
+    const syncElev = () => {
+      const tf = (activeBuilding.floors || []).find((f) => f.id === stair.target_floor_id);
+      stair.start_elevation_m = Number((ownerFloor.elevation_m || 0).toFixed(3));
+      if (tf) {
+        stair.end_elevation_m = Number((tf.elevation_m || 0).toFixed(3));
+        stair.rise_height_m = Number(
+          Math.abs(stair.end_elevation_m - stair.start_elevation_m).toFixed(3)
+        );
+      } else {
+        stair.end_elevation_m = null;
+        stair.rise_height_m = null;
+      }
+    };
     container.querySelector('#stairTarget').addEventListener('change', (e) => {
       if (e.target.value === '__ADD_NEW_FLOOR__') {
         ctx.onOpenAddFloorModal?.((newFloorId) => {
           if (newFloorId) {
             stair.target_floor_id = newFloorId;
-            stair.label = `Stairs to ${newFloorId}`;
+            stair.label = `${ownerFloor.id} ↔ ${newFloorId}`;
+            syncElev();
             ctx.onMutate(true);
           }
         });
         return;
       }
       stair.target_floor_id = e.target.value;
-      if (stair.target_floor_id) stair.label = `Stairs to ${stair.target_floor_id}`;
+      if (stair.target_floor_id) stair.label = `${ownerFloor.id} ↔ ${stair.target_floor_id}`;
+      syncElev();
+      ctx.onMutate(true);
+    });
+    container.querySelector('#btnFlipStairDir').addEventListener('click', () => {
+      stair.rotation_deg = (((stair.rotation_deg || 0) + 180 + 180) % 360) - 180;
+      syncElev();
       ctx.onMutate(true);
     });
     container.querySelector('#stairRot').addEventListener('change', (e) => {

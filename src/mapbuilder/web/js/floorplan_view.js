@@ -708,10 +708,13 @@ export class FloorPlanView {
         rotation_deg: rotDeg,
         stair_type: 'stairs',
         curve_angle_deg: 90,
+        start_elevation_m: null,
+        end_elevation_m: null,
         rise_height_m: null,
         target_floor_id: nextFloor ? nextFloor.id : '',
-        label: nextFloor ? `Stairs to ${nextFloor.id}` : 'Stairs',
+        label: nextFloor ? `${this.floor.id} ↔ ${nextFloor.id}` : 'Stairs',
       };
+      this._syncStairElevations(stair, this.floor);
       this.floor.stairs.push(stair);
       this.stairStart = null;
       this.cb.onSelect({ type: 'stair', id: stair.id, ownerFloorId: this.floor.id });
@@ -1042,6 +1045,15 @@ export class FloorPlanView {
       const finished = this.dragState;
       this.dragState = null;
       if (finished.moved) {
+        if (
+          finished.kind === 'stair' ||
+          finished.kind === 'stair_len' ||
+          finished.kind === 'stair_wid' ||
+          finished.kind === 'stair_rot'
+        ) {
+          const found = this._findStairById(finished.stair.id);
+          if (found) this._syncStairElevations(found.stair, found.ownerFloor);
+        }
         this.cb.onDocMutated(true);
         if (
           finished.kind === 'wall_start' ||
@@ -2178,6 +2190,56 @@ export class FloorPlanView {
     return null;
   }
 
+  _getElevationAt(floor, pt) {
+    if (!floor) return 0;
+    for (const sec of floor.sections || []) {
+      if (sec.polygon?.length >= 3 && pointInPolygon2D(pt.x_m, pt.y_m, sec.polygon)) {
+        return Number(sec.elevation_m || 0);
+      }
+    }
+    return Number(floor.elevation_m || 0);
+  }
+
+  _syncStairElevations(st, ownerFloor) {
+    if (!st || !ownerFloor || !this.building) return;
+    const rad = ((st.rotation_deg || 0) * Math.PI) / 180;
+    const halfL = st.stair_type === 'spiral' ? 0 : (st.length_m || 0) / 2;
+    const startPt = {
+      x_m: st.position.x_m - Math.cos(rad) * halfL,
+      y_m: st.position.y_m - Math.sin(rad) * halfL,
+    };
+    const endPt = {
+      x_m: st.position.x_m + Math.cos(rad) * halfL,
+      y_m: st.position.y_m + Math.sin(rad) * halfL,
+    };
+    const startElev = this._getElevationAt(ownerFloor, startPt);
+    st.start_elevation_m = Number(startElev.toFixed(3));
+    const targetFloor = (this.building.floors || []).find((f) => f.id === st.target_floor_id);
+    if (targetFloor) {
+      const endElev = this._getElevationAt(targetFloor, endPt);
+      st.end_elevation_m = Number(endElev.toFixed(3));
+      st.rise_height_m = Number(Math.abs(endElev - startElev).toFixed(3));
+    } else {
+      st.end_elevation_m = null;
+      st.rise_height_m = null;
+    }
+  }
+
+  _drawArrowHead(ctx, tipX, tipY, dirAngleRad, size = 5.5) {
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(
+      tipX - Math.cos(dirAngleRad - Math.PI / 6) * size,
+      tipY - Math.sin(dirAngleRad - Math.PI / 6) * size
+    );
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(
+      tipX - Math.cos(dirAngleRad + Math.PI / 6) * size,
+      tipY - Math.sin(dirAngleRad + Math.PI / 6) * size
+    );
+    ctx.stroke();
+  }
+
   _drawStair(ctx, st, isSelected, ownerFloorId = '', isIncoming = false) {
     const sp = this.worldToScreen(st.position);
     const wPx = st.width_m * this.zoom;
@@ -2198,7 +2260,6 @@ export class FloorPlanView {
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // Radial treads
       const treads = 12;
       ctx.beginPath();
       for (let i = 0; i < treads; i++) {
@@ -2207,18 +2268,26 @@ export class FloorPlanView {
         ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
       ctx.stroke();
-      // Center post
       ctx.fillStyle = '#ddd6fe';
       ctx.beginPath();
       ctx.arc(0, 0, Math.max(3, r * 0.14), 0, Math.PI * 2);
       ctx.fill();
-      // Spiral direction arc
+      // Bidirectional spiral arc arrow
       const ccw = (st.curve_angle_deg || 90) < 0;
+      const arcR = r * 0.62;
+      const startA = 0.2;
+      const endA = ccw ? -Math.PI * 1.35 : Math.PI * 1.35;
+      ctx.setLineDash([]);
       ctx.strokeStyle = '#f5d0fe';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.62, 0, ccw ? -Math.PI * 1.45 : Math.PI * 1.45, ccw);
+      ctx.arc(0, 0, arcR, startA, endA, ccw);
       ctx.stroke();
+      // Arrowheads at both ends of spiral arc
+      const tanEnd = endA + (ccw ? -Math.PI / 2 : Math.PI / 2);
+      const tanStart = startA + (ccw ? Math.PI / 2 : -Math.PI / 2);
+      this._drawArrowHead(ctx, Math.cos(endA) * arcR, Math.sin(endA) * arcR, tanEnd, 5);
+      this._drawArrowHead(ctx, Math.cos(startA) * arcR, Math.sin(startA) * arcR, tanStart, 5);
     } else if (st.stair_type === 'curved') {
       const sweepRad = (((st.curve_angle_deg ?? 90) * Math.PI) / 180) || Math.PI / 2;
       const absSweep = Math.max(0.25, Math.min(Math.PI * 1.9, Math.abs(sweepRad)));
@@ -2242,7 +2311,6 @@ export class FloorPlanView {
       ctx.fill();
       ctx.stroke();
 
-      // Radial treads along curve
       const steps = 8;
       ctx.beginPath();
       for (let i = 1; i < steps; i++) {
@@ -2252,6 +2320,19 @@ export class FloorPlanView {
         ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
       }
       ctx.stroke();
+
+      // Bidirectional curved centerline arrow
+      const padA = absSweep * 0.14;
+      const a1 = dir > 0 ? -Math.PI / 2 + startA + padA : Math.PI / 2 - startA - padA;
+      const a2 = dir > 0 ? -Math.PI / 2 + endA - padA : Math.PI / 2 - endA + padA;
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, midR, a1, a2, dir < 0);
+      ctx.stroke();
+      this._drawArrowHead(ctx, Math.cos(a2) * midR, Math.sin(a2) * midR, a2 + (dir > 0 ? Math.PI / 2 : -Math.PI / 2), 5.5);
+      this._drawArrowHead(ctx, Math.cos(a1) * midR, Math.sin(a1) * midR, a1 + (dir > 0 ? -Math.PI / 2 : Math.PI / 2), 5.5);
     } else {
       // Straight stairs / ramp / ladder / elevator
       ctx.fillRect(-lPx / 2, -wPx / 2, lPx, wPx);
@@ -2266,32 +2347,53 @@ export class FloorPlanView {
       }
       ctx.stroke();
 
-      // Direction arrow
+      // Bidirectional arrow (<--->)
+      const arrowSpan = Math.max(8, lPx * 0.36);
+      ctx.setLineDash([]);
       ctx.strokeStyle = '#f5d0fe';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-lPx * 0.35, 0);
-      ctx.lineTo(lPx * 0.35, 0);
-      ctx.lineTo(lPx * 0.2, -5);
-      ctx.moveTo(lPx * 0.35, 0);
-      ctx.lineTo(lPx * 0.2, 5);
+      ctx.moveTo(-arrowSpan, 0);
+      ctx.lineTo(arrowSpan, 0);
       ctx.stroke();
+      this._drawArrowHead(ctx, arrowSpan, 0, 0, 5.5);
+      this._drawArrowHead(ctx, -arrowSpan, 0, Math.PI, 5.5);
     }
 
     ctx.restore();
 
-    // Label below stair
-    ctx.save();
-    ctx.font = '600 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = isIncoming ? '#bae6fd' : '#e9d5ff';
-    const labelTxt = isIncoming
-      ? `← From ${ownerFloorId}`
-      : st.target_floor_id
-      ? `${this.viewAllLayers ? `${ownerFloorId} ` : ''}→ ${st.target_floor_id}`
-      : st.label;
-    ctx.fillText(labelTxt, sp.x, sp.y + Math.max(wPx, st.stair_type === 'spiral' ? lPx : wPx) / 2 + 13);
-    ctx.restore();
+    // Floor # labels at BOTH ends of the staircase (always upright!)
+    const startLabel = ownerFloorId || this.floor?.id || '1F';
+    const endLabel = st.target_floor_id || '?';
+    if (st.stair_type === 'spiral') {
+      const r = Math.max(wPx, lPx) / 2;
+      this._drawDimensionPill(
+        ctx,
+        sp.x,
+        sp.y + r + 13,
+        `${startLabel} ↔ ${endLabel}`,
+        isIncoming ? '#0284c7' : '#6d28d9'
+      );
+    } else {
+      const rad = ((st.rotation_deg || 0) * Math.PI) / 180;
+      const offsetM = st.length_m / 2 + 16 / this.zoom;
+      const startEndScr = this.worldToScreen({
+        x_m: st.position.x_m - Math.cos(rad) * offsetM,
+        y_m: st.position.y_m - Math.sin(rad) * offsetM,
+      });
+      const topEndScr = this.worldToScreen({
+        x_m: st.position.x_m + Math.cos(rad) * offsetM,
+        y_m: st.position.y_m + Math.sin(rad) * offsetM,
+      });
+      this._drawDimensionPill(ctx, startEndScr.x, startEndScr.y, startLabel, '#334155');
+      this._drawDimensionPill(
+        ctx,
+        topEndScr.x,
+        topEndScr.y,
+        endLabel,
+        isIncoming ? '#0284c7' : '#6d28d9'
+      );
+    }
 
     // Resize & Rotate handles when selected in Select mode
     if (isSelected && this.tool === 'select') {

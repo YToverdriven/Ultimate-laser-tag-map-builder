@@ -706,9 +706,23 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                 nodes.append(node)
                 floor_nodes.append(node)
 
-            # Staircase nodes
+            # Staircase nodes (anchored at actual start landing with floor/section elevation)
             for st in fl.stairs:
-                pt = st.position
+                rad = math.radians(st.rotation_deg or 0.0)
+                half_l = 0.0 if st.stair_type == "spiral" else st.length_m / 2.0
+                start_pt = Point2D(
+                    x_m=round(st.position.x_m - math.cos(rad) * half_l, 3),
+                    y_m=round(st.position.y_m - math.sin(rad) * half_l, 3),
+                )
+                end_pt = Point2D(
+                    x_m=round(st.position.x_m + math.cos(rad) * half_l, 3),
+                    y_m=round(st.position.y_m + math.sin(rad) * half_l, 3),
+                )
+                start_elev = (
+                    st.start_elevation_m
+                    if st.start_elevation_m is not None
+                    else _elevation_at(start_pt)
+                )
                 node = {
                     "id": f"nav_stair_{bldg.id}_{fl.id}_{st.id}",
                     "building_id": bldg.id,
@@ -717,9 +731,12 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                     "node_type": "stair",
                     "stair_type": st.stair_type,
                     "target_floor_id": st.target_floor_id,
-                    "x_m": round(pt.x_m, 3),
-                    "y_m": round(pt.y_m, 3),
-                    "elevation_m": _elevation_at(pt),
+                    "x_m": start_pt.x_m,
+                    "y_m": start_pt.y_m,
+                    "end_x_m": end_pt.x_m,
+                    "end_y_m": end_pt.y_m,
+                    "elevation_m": round(start_elev, 3),
+                    "end_elevation_m": st.end_elevation_m,
                     "label": st.label,
                 }
                 nodes.append(node)
@@ -791,8 +808,17 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                             }
                         )
                 else:
-                    # Auto-create virtual landing node on target floor so single-placed stairs route cleanly
+                    # Auto-create virtual landing node on target floor at exact end landing & elevation
                     target_fl = floor_by_id[target_fl_id]
+                    end_x = sn.get("end_x_m", sn["x_m"])
+                    end_y = sn.get("end_y_m", sn["y_m"])
+                    target_elev = sn.get("end_elevation_m")
+                    if target_elev is None:
+                        target_elev = target_fl.elevation_m
+                        for sec in target_fl.sections:
+                            if sec.polygon and point_in_polygon_2d(end_x, end_y, sec.polygon):
+                                target_elev = sec.elevation_m
+                                break
                     landing_id = f"nav_stair_landing_{bldg.id}_{target_fl_id}_{sn['id']}"
                     landing_node = {
                         "id": landing_id,
@@ -802,18 +828,19 @@ def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
                         "node_type": "stair",
                         "stair_type": sn.get("stair_type", "stairs"),
                         "target_floor_id": fl_id,
-                        "x_m": sn["x_m"],
-                        "y_m": sn["y_m"],
-                        "elevation_m": target_fl.elevation_m,
-                        "label": f"Landing from {fl_id}",
+                        "x_m": end_x,
+                        "y_m": end_y,
+                        "elevation_m": round(target_elev, 3),
+                        "label": f"Landing {target_fl_id} (from {fl_id})",
                     }
                     nodes.append(landing_node)
-                    dz = abs(target_fl.elevation_m - sn["elevation_m"])
+                    dxy = math.hypot(end_x - sn["x_m"], end_y - sn["y_m"])
+                    dz = abs(target_elev - sn["elevation_m"])
                     edges.append(
                         {
                             "from_node_id": sn["id"],
                             "to_node_id": landing_id,
-                            "distance_m": round(max(0.5, dz), 3),
+                            "distance_m": round(max(0.5, math.hypot(dxy, dz)), 3),
                             "edge_type": "stair",
                             "bidirectional": True,
                         }

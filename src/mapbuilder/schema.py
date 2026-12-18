@@ -142,7 +142,9 @@ class StairConnector(BaseModel):
     rotation_deg: float = 0.0
     stair_type: StairType = "stairs"
     curve_angle_deg: float = Field(default=90.0, ge=-360.0, le=360.0)
-    rise_height_m: float | None = Field(default=None, ge=0.3, le=30.0)
+    start_elevation_m: float | None = None
+    end_elevation_m: float | None = None
+    rise_height_m: float | None = Field(default=None, ge=0.0, le=30.0)
     target_floor_id: str = ""
     label: str = "Stairs"
 
