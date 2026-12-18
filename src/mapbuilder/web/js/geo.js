@@ -120,3 +120,86 @@ export function gpsPolygonAreaSqM(polygonGps) {
   const local = polygonGps.map((p) => gpsToLocal(p, origin, 0));
   return polygonArea2D(local);
 }
+
+/**
+ * Snap a cursor LatLng to 90-degree orthogonal angles relative to the first edge
+ * of a GPS polygon being drawn (draftPoints[0] -> draftPoints[1]).
+ */
+export function snapOrthoLatLng(draftPoints, rawLatLng) {
+  if (!draftPoints || draftPoints.length < 2) return rawLatLng;
+  const p0 = draftPoints[0];
+  const p1 = draftPoints[1];
+  const v1 = gpsToLocal(p1, p0, 0);
+  if (Math.hypot(v1.x_m, v1.y_m) < 0.05) return rawLatLng;
+  const baseAngleDeg = (Math.atan2(v1.y_m, v1.x_m) * 180) / Math.PI;
+
+  const lastPt = draftPoints[draftPoints.length - 1];
+  const lastLoc = gpsToLocal(lastPt, p0, baseAngleDeg);
+  const rawLoc = gpsToLocal(rawLatLng, p0, baseAngleDeg);
+
+  const dx = rawLoc.x_m - lastLoc.x_m;
+  const dy = rawLoc.y_m - lastLoc.y_m;
+
+  let snapped;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    // Horizontal along building axis
+    let sx = rawLoc.x_m;
+    // Smart-align with start vertex X for crisp 90-degree closing corner
+    if (draftPoints.length >= 3 && Math.abs(sx) < 1.2) sx = 0;
+    snapped = { x_m: sx, y_m: lastLoc.y_m };
+  } else {
+    // Perpendicular to building axis
+    let sy = rawLoc.y_m;
+    if (draftPoints.length >= 3 && Math.abs(sy) < 1.2) sy = 0;
+    snapped = { x_m: lastLoc.x_m, y_m: sy };
+  }
+
+  return localToGps(snapped, p0, baseAngleDeg);
+}
+
+/**
+ * Square a slightly off-angle building footprint (rectangles, L-shapes, stepped outlines)
+ * into clean 90-degree corners in local aligned metric space.
+ */
+export function squareLocalPolygon90(localPts) {
+  const n = localPts?.length || 0;
+  if (n < 3) return localPts || [];
+
+  // Copy working points
+  const pts = localPts.map((p) => ({ x_m: p.x_m, y_m: p.y_m }));
+  const dirs = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    dirs.push(Math.abs(b.x_m - a.x_m) >= Math.abs(b.y_m - a.y_m) ? 'H' : 'V');
+  }
+
+  // Average coordinate along each H or V edge (2 passes cleanly converges stepped L-shapes)
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      if (dirs[i] === 'H') {
+        const avgY = (pts[i].y_m + pts[next].y_m) / 2;
+        pts[i].y_m = avgY;
+        pts[next].y_m = avgY;
+      } else {
+        const avgX = (pts[i].x_m + pts[next].x_m) / 2;
+        pts[i].x_m = avgX;
+        pts[next].x_m = avgX;
+      }
+    }
+  }
+
+  return pts.map((p) => ({
+    x_m: Number(p.x_m.toFixed(4)),
+    y_m: Number(p.y_m.toFixed(4)),
+  }));
+}
+
+/**
+ * Convert a building's local footprint back to GPS coordinates.
+ */
+export function localPolygonToGps(localPts, originGps, rotationDeg) {
+  if (!originGps) return [];
+  return localPts.map((p) => localToGps(p, originGps, rotationDeg));
+}

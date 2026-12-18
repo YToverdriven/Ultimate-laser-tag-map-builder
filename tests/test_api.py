@@ -135,3 +135,78 @@ def test_serves_frontend_index(tmp_path: Path):
     r = client.get("/")
     assert r.status_code == 200
     assert "Ultimate Laser Tag" in r.text
+
+
+def test_floor_sections_loft_walls_and_spiral_curved_stairs_roundtrip(tmp_path: Path):
+    client = _make_client(tmp_path)
+    doc = client.get("/api/maps/sample_indoor_arena").json()
+    fl2 = next(f for f in doc["buildings"][0]["floors"] if f["id"] == "2F")
+
+    # Add two split-height floor sections on 2F (10 ft and 7 ft like sketch)
+    fl2["sections"] = [
+        {
+            "id": "sec_left",
+            "name": "Floor 2 Left",
+            "polygon": [
+                {"x_m": -6.0, "y_m": -4.0},
+                {"x_m": -1.0, "y_m": -4.0},
+                {"x_m": -1.0, "y_m": 4.0},
+                {"x_m": -6.0, "y_m": 4.0},
+            ],
+            "elevation_m": 3.048,
+            "ceiling_height_m": 3.048,
+        },
+        {
+            "id": "sec_right",
+            "name": "Floor 2 Right",
+            "polygon": [
+                {"x_m": 1.0, "y_m": -4.0},
+                {"x_m": 6.0, "y_m": -4.0},
+                {"x_m": 6.0, "y_m": 4.0},
+                {"x_m": 1.0, "y_m": 4.0},
+            ],
+            "elevation_m": 2.1336,
+            "ceiling_height_m": 2.1336,
+        },
+    ]
+    fl2["walls"].append(
+        {
+            "id": "wall_loft_edge",
+            "start": {"x_m": -1.0, "y_m": -4.0},
+            "end": {"x_m": -1.0, "y_m": 4.0},
+            "wall_type": "loft_open",
+            "blocks_ir": False,
+        }
+    )
+    fl2["stairs"].extend(
+        [
+            {
+                "id": "stair_spiral_1",
+                "position": {"x_m": 3.0, "y_m": 2.5},
+                "width_m": 1.6,
+                "length_m": 1.6,
+                "stair_type": "spiral",
+                "curve_angle_deg": 270,
+                "target_floor_id": "1F",
+                "label": "Spiral to 1F",
+            },
+            {
+                "id": "stair_curved_1",
+                "position": {"x_m": -2.5, "y_m": 0.0},
+                "width_m": 1.2,
+                "length_m": 3.2,
+                "stair_type": "curved",
+                "curve_angle_deg": 90,
+                "target_floor_id": "1F",
+                "label": "Curved to 1F",
+            },
+        ]
+    )
+
+    saved = client.put("/api/maps/sample_indoor_arena", json=doc)
+    assert saved.status_code == 200
+    exp = client.get("/api/maps/sample_indoor_arena/export-master").json()
+    assert exp["master_summary"]["supports_pathfinding_nav"] is True
+    assert len(exp["master_summary"]["nav_graph"]["nodes"]) > 0
+    fl2_summary = next(f for f in exp["master_summary"]["floors"] if f["floor_id"] == "2F")
+    assert fl2_summary["section_count"] == 2

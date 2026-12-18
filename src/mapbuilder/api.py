@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .geometry import (
+    build_navigation_graph,
     compute_building_frame,
     compute_map_gps_bounds,
     evaluate_location,
@@ -91,6 +92,8 @@ def _build_master_summary(doc: MapDocument) -> dict[str, Any]:
                     "floor_name": fl.name,
                     "level_index": fl.level_index,
                     "elevation_m": fl.elevation_m,
+                    "ceiling_height_m": fl.ceiling_height_m,
+                    "section_count": len(fl.sections),
                     "wall_count": len(fl.walls),
                     "door_count": len(fl.doors),
                     "stair_count": len(fl.stairs),
@@ -121,10 +124,12 @@ def _build_master_summary(doc: MapDocument) -> dict[str, Any]:
         "default_environment": doc.default_environment,
         "supports_indoor_outdoor_audio": True,
         "supports_dynamic_oob": True,
+        "supports_pathfinding_nav": True,
         "building_count": len(doc.buildings),
         "floor_count": len(floors_index),
         "zone_count": len(zones_index),
         "preset_count": len(doc.presets),
+        "nav_graph": build_navigation_graph(doc),
         "presets": [
             {
                 "id": p.id,

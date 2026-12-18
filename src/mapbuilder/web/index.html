@@ -8,11 +8,28 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Opening Tile Screen (Map Library + Map Action Tile Menu) -->
+  <div id="homeScreen" class="home-screen">
+    <div class="home-inner">
+      <header class="home-header">
+        <div>
+          <h1 id="homeTitle">Ultimate Laser Tag — Map Builder</h1>
+          <p id="homeSubtitle" class="muted">Build full-scale outdoor/indoor maps first, then create presets to limit boundaries, buildings, or rooms.</p>
+        </div>
+        <div id="homeHeaderActions" class="topbar-group"></div>
+      </header>
+      <div id="homeTileGrid" class="tile-grid"></div>
+    </div>
+  </div>
+
+  <!-- Main Editor Shell -->
+  <div id="editorShell" class="app-shell hidden">
     <!-- Top Bar -->
     <header class="topbar">
       <div class="topbar-group">
-        <span class="brand-title">LT Map Builder</span>
+        <button id="btnMapsHome" class="btn btn-sm" title="Return to Map Library &amp; Presets tile screen">
+          <span data-icon="home"></span> Maps Home
+        </button>
         <select id="mapSelect" class="select-compact" title="Switch saved map"></select>
         <button id="btnNewMap" class="btn btn-primary btn-sm" title="Create new Hybrid GPS or Indoor-Only map">
           <span data-icon="plus"></span> New Map
@@ -20,8 +37,8 @@
       </div>
 
       <div class="topbar-group view-tabs" id="viewTabs">
-        <button id="tabSatellite" class="tab-btn active" title="Satellite GPS & Area Lasso View">
-          <span data-icon="globe"></span> Satellite &amp; Areas
+        <button id="tabSatellite" class="tab-btn active" title="Satellite GPS &amp; Area Lasso View">
+          <span data-icon="globe"></span> Satellite Map
         </button>
         <button id="tabFloorplan" class="tab-btn" title="Focused Multi-Level Building Floor Plan Editor">
           <span data-icon="floorplan"></span> Floor Plan
@@ -31,18 +48,22 @@
       <div class="topbar-group">
         <div class="segmented" title="Toggle display units">
           <button id="unitFt" class="seg-btn active">ft / in</button>
-          <button id="unitM" class="seg-btn">m</button>
+          <button id="unitM" class="seg-btn">Meters</button>
         </div>
-        <button id="btnUndo" class="btn btn-icon" title="Undo (Ctrl+Z)" disabled><span data-icon="undo"></span></button>
-        <button id="btnRedo" class="btn btn-icon" title="Redo (Ctrl+Y)" disabled><span data-icon="redo"></span></button>
+        <button id="btnUndo" class="btn btn-sm" title="Undo (Ctrl+Z)" disabled>
+          <span data-icon="undo"></span> Undo
+        </button>
+        <button id="btnRedo" class="btn btn-sm" title="Redo (Ctrl+Y)" disabled>
+          <span data-icon="redo"></span> Redo
+        </button>
         <button id="btnSave" class="btn btn-accent btn-sm" title="Save map to local library (Ctrl+S)">
-          <span data-icon="save"></span> <span id="saveLabel">Save</span>
+          <span data-icon="save"></span> <span id="saveLabel">Save Map</span>
         </button>
         <button id="btnImportJson" class="btn btn-sm" title="Import .ltmap.json file">
-          <span data-icon="importIcon"></span> Import
+          <span data-icon="importIcon"></span> Import JSON
         </button>
         <button id="btnExportMaster" class="btn btn-sm" title="Export versioned JSON bundle for Laser Tag Master">
-          <span data-icon="exportIcon"></span> Export
+          <span data-icon="exportIcon"></span> Export Master
         </button>
         <input id="fileImportJson" type="file" accept=".json,.ltmap.json" hidden />
       </div>
@@ -50,7 +71,7 @@
 
     <!-- Main Workspace -->
     <div class="workspace">
-      <!-- Left Icon Tool Rail -->
+      <!-- Left Icon + Label Tool Rail -->
       <aside class="tool-rail" id="toolRail" aria-label="Editor tools"></aside>
 
       <!-- Center Viewport (Satellite OR Floor Plan) -->
@@ -60,21 +81,24 @@
           <form id="geocodeForm" class="search-form">
             <span data-icon="search"></span>
             <input id="geocodeInput" type="text" placeholder="Search address or paste lat, lng..." autocomplete="off" />
-            <button type="submit" class="btn btn-sm">Go</button>
+            <button type="submit" class="btn btn-sm">Find Place</button>
           </form>
           <div id="geocodeResults" class="geocode-results hidden"></div>
 
           <div class="subbar-right">
-            <select id="basemapSelect" class="select-compact" title="Satellite & map imagery provider"></select>
+            <button id="btnOrthoSnap" class="btn btn-sm active" title="Snap building edges to clean 90° angles while tracing">
+              <span data-icon="square90"></span> 90° Snap
+            </button>
+            <select id="basemapSelect" class="select-compact" title="Satellite &amp; map imagery provider"></select>
             <button id="btnImageryKeys" class="btn btn-sm" title="Optional API keys for Google Satellite, Azure Maps (Bing), or Mapbox">
-              <span data-icon="key"></span> Keys
+              <span data-icon="key"></span> Map Keys
             </button>
             <label id="activePresetWrap" class="inline-label hidden">
               Preset:
-              <select id="activePresetSelect" class="select-compact" title="Active boundary & OOB preset"></select>
+              <select id="activePresetSelect" class="select-compact" title="Active boundary &amp; OOB preset"></select>
             </label>
             <button id="btnFitSatellite" class="btn btn-sm" title="Fit map to all zones and buildings">
-              <span data-icon="fit"></span> Fit
+              <span data-icon="fit"></span> Fit Map
             </button>
           </div>
         </div>
@@ -82,31 +106,36 @@
         <!-- Floor Plan Sub-Bar -->
         <div class="subbar hidden" id="floorplanSubbar">
           <div class="subbar-left">
-            <button id="btnBackToSat" class="btn btn-sm" title="Return to Satellite & Areas view">← Satellite</button>
+            <button id="btnBackToSat" class="btn btn-sm" title="Return to Satellite &amp; Areas view">← Satellite</button>
             <select id="floorBuildingSelect" class="select-compact" title="Select building"></select>
-            <div class="floor-tabs" id="floorTabs"></div>
-            <button id="btnAddFloor" class="btn btn-sm" title="Add floor level (e.g. B1, 2F, Roof)">+ Level</button>
+            <button id="btnAddFloor" class="btn btn-primary btn-sm" title="Add floor level (e.g. B1, 2F, 3F, Roof)">
+              <span data-icon="plus"></span> Add Floor
+            </button>
+            <button id="btnTraceFootprint" class="btn btn-sm" title="Generate editable exterior walls along building footprint">Trace Walls</button>
+            <button id="btnSquareFootprint" class="btn btn-sm" title="Square slightly angled exterior footprint corners to 90°">
+              <span data-icon="square90"></span> Square 90°
+            </button>
           </div>
           <div class="subbar-right">
-            <button id="btnTraceFootprint" class="btn btn-sm" title="Generate editable exterior walls along building footprint">Trace Footprint</button>
-            <button id="btnOnionSkin" class="btn btn-sm active" title="Show ghost outline of adjacent floor">
-              <span data-icon="onion"></span> Ghost
+            <button id="btnSatUnderlay" class="btn btn-sm" title="Toggle semi-transparent satellite imagery underneath floor plan">
+              <span data-icon="satelliteOverlay"></span> Sat Underlay
             </button>
+            <input id="satUnderlayOpacity" type="range" min="10" max="85" value="35" title="Satellite underlay opacity" class="mini-slider hidden" />
             <label class="inline-label" title="Grid snap spacing">
-              Snap:
+              Grid:
               <select id="gridSnapSelect" class="select-compact">
-                <option value="0">Off</option>
-                <option value="0.1524">6 in / 0.15m</option>
-                <option value="0.3048" selected>1 ft / 0.3m</option>
-                <option value="0.6096">2 ft / 0.6m</option>
-                <option value="1.0">1 m / 3.3ft</option>
+                <option value="0">Free</option>
+                <option value="0.1524">6 in</option>
+                <option value="0.3048" selected>1 ft</option>
+                <option value="0.6096">2 ft</option>
+                <option value="1.0">1 m</option>
               </select>
             </label>
             <button id="btnImportLidar" class="btn btn-sm" title="Import smartphone LiDAR wireframe walls">
-              <span data-icon="lidar"></span> LiDAR
+              <span data-icon="lidar"></span> LiDAR Scan
             </button>
             <button id="btnFitFloor" class="btn btn-sm" title="Fit floor plan to screen">
-              <span data-icon="fit"></span> Fit
+              <span data-icon="fit"></span> Fit View
             </button>
           </div>
         </div>
@@ -115,6 +144,9 @@
         <div class="stage-wrap">
           <div id="satelliteMap" class="stage-pane"></div>
           <canvas id="floorCanvas" class="stage-pane hidden"></canvas>
+
+          <!-- Floor Plan Layer Selector Overlay (All | 1 | 2 | 3 | +) -->
+          <div id="layerOverlayBar" class="layer-overlay hidden"></div>
 
           <!-- Contextual Floating Hint / Exact Measurement Bar -->
           <div id="canvasOverlayBar" class="floating-bar hidden"></div>
@@ -134,7 +166,7 @@
           <button class="side-tab active" data-side-tab="inspector">Inspector</button>
           <button class="side-tab" data-side-tab="presets">Presets</button>
           <button class="side-tab" data-side-tab="layers">Layers</button>
-          <button class="side-tab" data-side-tab="tester">Test</button>
+          <button class="side-tab" data-side-tab="tester">Live Test</button>
         </div>
         <div id="sidePanelBody" class="side-body"></div>
       </aside>
@@ -144,7 +176,7 @@
   <!-- Modal: New Map -->
   <div id="modalNewMap" class="modal-backdrop hidden">
     <div class="modal-card">
-      <h3>Create New Map</h3>
+      <h3>Build New Map</h3>
       <div class="field">
         <label>Map Name</label>
         <input id="newMapName" type="text" placeholder="e.g. Oak Street Neighborhood" />
@@ -171,6 +203,19 @@
     </div>
   </div>
 
+  <!-- Modal: Sync Wall / Boundary Adjustment Across Floors -->
+  <div id="modalSyncFloors" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Adjust Other Floors to Match?</h3>
+      <p id="syncFloorsDesc" class="muted">You adjusted a wall/boundary on this floor. Choose which other floors should be updated to match (leave overhangs or recessed floors unchecked).</p>
+      <div id="syncFloorsList" class="sync-floor-list"></div>
+      <div class="modal-actions">
+        <button id="btnSyncNone" class="btn">This Floor Only</button>
+        <button id="btnSyncApply" class="btn btn-primary">Apply Selected</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Offline Satellite Screenshot / Aerial Image Calibration -->
   <div id="modalOfflineImage" class="modal-backdrop hidden">
     <div class="modal-card">
@@ -193,7 +238,7 @@
         <input id="offlineOpacity" type="range" min="10" max="100" value="85" />
       </div>
       <div class="modal-actions">
-        <button id="btnUseViewportBounds" class="btn btn-sm">Fill Current View Bounds</button>
+        <button id="btnUseViewportBounds" class="btn btn-sm">Fill View Bounds</button>
         <button id="btnRemoveOfflineImg" class="btn btn-danger btn-sm">Remove Overlay</button>
         <span class="spacer"></span>
         <button id="btnCancelOfflineImg" class="btn">Cancel</button>
@@ -250,7 +295,7 @@
       </div>
       <div class="modal-actions">
         <button id="btnCancelLidar" class="btn">Cancel</button>
-        <button id="btnConfirmLidar" class="btn btn-primary">Import Editable Walls</button>
+        <button id="btnConfirmLidar" class="btn btn-primary">Import Walls</button>
       </div>
     </div>
   </div>
@@ -273,7 +318,7 @@
         <input id="keyMapbox" type="password" autocomplete="off" placeholder="pk...." />
       </div>
       <div class="modal-actions">
-        <button id="btnClearImageryKeys" class="btn btn-danger btn-sm">Clear All</button>
+        <button id="btnClearImageryKeys" class="btn btn-danger btn-sm">Clear Keys</button>
         <span class="spacer"></span>
         <button id="btnCancelImageryKeys" class="btn">Cancel</button>
         <button id="btnSaveImageryKeys" class="btn btn-primary">Save Keys</button>

@@ -1,7 +1,16 @@
-/* Focused Multi-Level 2D Floor Plan Editor (HTML5 Canvas) */
+/* Focused Multi-Level 2D Floor Plan Editor (HTML5 Canvas)
+ * Supports:
+ * - Semi-transparent geo-referenced Satellite Underlay + live Boundary Corner Editing
+ * - Floor Layer Sections with independent elevations & ceiling heights
+ * - Strict Layer Isolation + "All Layers" color-coded overlay mode
+ * - Open Loft / Loft Railing walls
+ * - Resizable Straight, Spiral, and Curved Staircases
+ * - Per-floor wall/boundary sync callbacks
+ */
 
 import {
   distance2D,
+  localToGps,
   pointInPolygon2D,
   polygonArea2D,
   polygonCentroid2D,
@@ -16,6 +25,22 @@ import {
   uid,
 } from './units.js';
 
+export const LAYER_PALETTE = [
+  '#facc15', // Floor 1 (Yellow)
+  '#ef4444', // Floor 2 (Red)
+  '#3b82f6', // Floor 3 (Blue)
+  '#22c55e', // Floor 4 (Green)
+  '#a78bfa', // Floor 5 (Purple)
+  '#f97316', // Floor 6 (Orange)
+];
+
+export function getFloorLayerColor(floor, sortedIndex = 0) {
+  if (floor?.layer_color) return floor.layer_color;
+  if (floor?.level_index < 0) return '#94a3b8';
+  const idx = Math.max(0, sortedIndex) % LAYER_PALETTE.length;
+  return LAYER_PALETTE[idx];
+}
+
 export class FloorPlanView {
   constructor(canvasEl, callbacks) {
     this.canvas = canvasEl;
@@ -29,7 +54,14 @@ export class FloorPlanView {
     this.tool = 'select';
     this.displayUnit = 'ft';
     this.gridSnapM = 0.3048; // 1 ft default
-    this.onionSkin = true;
+    this.viewAllLayers = false;
+
+    // Satellite Underlay state
+    this.showSatUnderlay = false;
+    this.satOpacity = 0.35;
+    this.tileCache = new Map();
+    this.offlineImgEl = null;
+    this.offlineImgUrl = null;
 
     // Camera transform: world (meters, +Y up) <-> screen (px, +Y down)
     this.panX = 400;
@@ -42,7 +74,7 @@ export class FloorPlanView {
     this.panStart = null;
     this.hoverWorld = null;
     this.snappedPoint = null;
-    this.snapType = null; // 'endpoint' | 'grid' | null
+    this.snapType = null;
 
     this.dragState = null;
     this.wallStart = null;
@@ -99,7 +131,7 @@ export class FloorPlanView {
     this.tool = tool;
     this.cancelDraft();
     this.canvas.style.cursor =
-      tool === 'select' ? 'default' : 'crosshair';
+      tool === 'select' || tool === 'edit_bounds' ? 'default' : 'crosshair';
     this._updateFloatingBar();
     this.render();
   }
@@ -109,8 +141,16 @@ export class FloorPlanView {
     this.render();
   }
 
-  setOnionSkin(enabled) {
-    this.onionSkin = Boolean(enabled);
+  setViewAllLayers(enabled) {
+    this.viewAllLayers = Boolean(enabled);
+    this.render();
+  }
+
+  setSatelliteUnderlay(enabled, opacity = null) {
+    this.showSatUnderlay = Boolean(enabled);
+    if (opacity !== null && Number.isFinite(opacity)) {
+      this.satOpacity = Math.max(0.05, Math.min(1, opacity));
+    }
     this.render();
   }
 
@@ -150,7 +190,23 @@ export class FloorPlanView {
     const tool = this.tool;
     this.draftPoly = [];
 
-    if (tool === 'draw_room') {
+    if (tool === 'draw_section') {
+      this.floor.sections = this.floor.sections || [];
+      const idx = this.floor.sections.length + 1;
+      const sec = {
+        id: uid('sec'),
+        name: `${this.floor.name} Section ${idx}`,
+        polygon: pts,
+        elevation_m: Number(this.floor.elevation_m || 0),
+        ceiling_height_m: Number(this.floor.ceiling_height_m || 2.7432),
+        color: '',
+        notes: '',
+      };
+      this.floor.sections.push(sec);
+      this.cb.onSelect({ type: 'section', id: sec.id });
+      this.cb.onDocMutated(true);
+      this.cb.onToast(`Added ${sec.name} (set height in Inspector).`);
+    } else if (tool === 'draw_room') {
       const idx = this.floor.rooms.length + 1;
       const room = {
         id: uid('room'),
@@ -208,10 +264,16 @@ export class FloorPlanView {
     if (this.building?.footprint_local) {
       pts.push(...this.building.footprint_local);
     }
-    if (this.floor) {
-      (this.floor.walls || []).forEach((wl) => pts.push(wl.start, wl.end));
-      (this.floor.rooms || []).forEach((rm) => pts.push(...(rm.polygon || [])));
-      (this.floor.stairs || []).forEach((st) => pts.push(st.position));
+    const floorsToMeasure = this.viewAllLayers
+      ? this.building?.floors || []
+      : this.floor
+      ? [this.floor]
+      : [];
+    for (const fl of floorsToMeasure) {
+      (fl.sections || []).forEach((s) => pts.push(...(s.polygon || [])));
+      (fl.walls || []).forEach((wl) => pts.push(wl.start, wl.end));
+      (fl.rooms || []).forEach((rm) => pts.push(...(rm.polygon || [])));
+      (fl.stairs || []).forEach((st) => pts.push(st.position));
     }
 
     if (pts.length < 2) {
@@ -231,7 +293,7 @@ export class FloorPlanView {
     }
     const spanX = Math.max(4, maxX - minX);
     const spanY = Math.max(4, maxY - minY);
-    const pad = 90;
+    const pad = 110;
     this.zoom = Math.max(10, Math.min(120, Math.min((w - pad) / spanX, (h - pad) / spanY)));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
@@ -263,7 +325,6 @@ export class FloorPlanView {
     let pt = { x_m: rawWorld.x_m, y_m: rawWorld.y_m };
     let snapType = null;
 
-    // 1. Endpoint snapping (highest priority for clean corners)
     const snapTolWorld = 12 / this.zoom;
     const candidates = [];
     if (this.building?.footprint_local) {
@@ -273,6 +334,9 @@ export class FloorPlanView {
       for (const w of this.floor.walls || []) {
         if (w.id === ignoreWallId) continue;
         candidates.push(w.start, w.end);
+      }
+      for (const s of this.floor.sections || []) {
+        candidates.push(...(s.polygon || []));
       }
     }
     let bestDist = snapTolWorld;
@@ -295,7 +359,6 @@ export class FloorPlanView {
       snapType = 'grid';
     }
 
-    // 2. Orthogonal / 45-deg snap when holding Shift
     if (shiftKey && anchorPt) {
       const dx = pt.x_m - anchorPt.x_m;
       const dy = pt.y_m - anchorPt.y_m;
@@ -330,11 +393,36 @@ export class FloorPlanView {
     this.render();
   }
 
+  _getStairHandles(st) {
+    const rad = ((st.rotation_deg || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const halfL = st.stair_type === 'spiral' ? Math.max(st.width_m, st.length_m) / 2 : st.length_m / 2;
+    const halfW = st.stair_type === 'spiral' ? halfL : st.width_m / 2;
+
+    const lenPt = {
+      x_m: st.position.x_m + cos * halfL,
+      y_m: st.position.y_m + sin * halfL,
+    };
+    const widPt = {
+      x_m: st.position.x_m - sin * halfW,
+      y_m: st.position.y_m + cos * halfW,
+    };
+    const rotPt = {
+      x_m: st.position.x_m - cos * (halfL + 18 / this.zoom),
+      y_m: st.position.y_m - sin * (halfL + 18 / this.zoom),
+    };
+    return {
+      lenScr: this.worldToScreen(lenPt),
+      widScr: this.worldToScreen(widPt),
+      rotScr: this.worldToScreen(rotPt),
+    };
+  }
+
   _onMouseDown(e) {
     if (!this.floor) return;
     const pos = this._getCanvasPos(e);
 
-    // Pan with middle mouse, right-click (when not drawing), or Space+left-click
     if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
       this.isPanning = true;
       this.panStart = { x: e.clientX, y: e.clientY, panX: this.panX, panY: this.panY };
@@ -354,6 +442,46 @@ export class FloorPlanView {
     }
 
     const rawWorld = this.screenToWorld(pos.x, pos.y);
+
+    if (this.tool === 'edit_bounds') {
+      const fp = this.building?.footprint_local || [];
+      for (let i = 0; i < fp.length; i++) {
+        const sp = this.worldToScreen(fp[i]);
+        if (Math.hypot(sp.x - pos.x, sp.y - pos.y) < 12) {
+          this.dragState = {
+            kind: 'footprint_vertex',
+            index: i,
+            oldFootprintLocal: fp.map((p) => ({ ...p })),
+            moved: false,
+          };
+          return;
+        }
+      }
+      // Midpoint click inserts a new boundary corner
+      for (let i = 0; i < fp.length; i++) {
+        const a = fp[i];
+        const b = fp[(i + 1) % fp.length];
+        const mid = { x_m: (a.x_m + b.x_m) / 2, y_m: (a.y_m + b.y_m) / 2 };
+        const mp = this.worldToScreen(mid);
+        if (Math.hypot(mp.x - pos.x, mp.y - pos.y) < 10) {
+          const oldFootprintLocal = fp.map((p) => ({ ...p }));
+          fp.splice(i + 1, 0, {
+            x_m: Number(mid.x_m.toFixed(4)),
+            y_m: Number(mid.y_m.toFixed(4)),
+          });
+          this._syncFootprintGps();
+          this.dragState = {
+            kind: 'footprint_vertex',
+            index: i + 1,
+            oldFootprintLocal,
+            moved: true,
+          };
+          this.render();
+          return;
+        }
+      }
+      return;
+    }
 
     if (this.tool === 'test_location') {
       this.cb.onTestLocation({
@@ -380,14 +508,14 @@ export class FloorPlanView {
         this.wallStart = point;
       } else if (distance2D(this.wallStart, point) >= 0.08) {
         this._commitWall(this.wallStart, point);
-        this.wallStart = point; // chain next wall
+        this.wallStart = point;
       }
       this._updateFloatingBar();
       this.render();
       return;
     }
 
-    if (this.tool === 'draw_room' || this.tool === 'draw_oob') {
+    if (this.tool === 'draw_room' || this.tool === 'draw_oob' || this.tool === 'draw_section') {
       const anchor = this.draftPoly[this.draftPoly.length - 1] || null;
       const { point } = this._snapWorld(rawWorld, anchor, e.shiftKey);
       if (this.draftPoly.length >= 3) {
@@ -432,10 +560,12 @@ export class FloorPlanView {
       const stair = {
         id: uid('stair'),
         position: point,
-        width_m: 1.1,
-        length_m: 2.6,
+        width_m: 1.2,
+        length_m: 2.8,
         rotation_deg: 0,
         stair_type: 'stairs',
+        curve_angle_deg: 90,
+        rise_height_m: null,
         target_floor_id: otherFloor ? otherFloor.id : '',
         label: otherFloor ? `Stairs to ${otherFloor.id}` : 'Stairs',
       };
@@ -446,44 +576,89 @@ export class FloorPlanView {
       return;
     }
 
-    // SELECT / EDIT mode
     if (this.tool === 'select') {
       this._handleSelectMouseDown(pos, rawWorld);
     }
   }
 
   _handleSelectMouseDown(pos, rawWorld) {
-    // 1. Check handles on currently selected wall or room vertex
+    // 1. Handles on selected wall
     if (this.selected?.type === 'wall') {
       const wall = (this.floor.walls || []).find((w) => w.id === this.selected.id);
       if (wall) {
         const sPt = this.worldToScreen(wall.start);
         const ePt = this.worldToScreen(wall.end);
         if (Math.hypot(sPt.x - pos.x, sPt.y - pos.y) < 11) {
-          this.dragState = { kind: 'wall_start', wall, moved: false };
+          this.dragState = {
+            kind: 'wall_start',
+            wall,
+            origStart: { ...wall.start },
+            origEnd: { ...wall.end },
+            moved: false,
+          };
           return;
         }
         if (Math.hypot(ePt.x - pos.x, ePt.y - pos.y) < 11) {
-          this.dragState = { kind: 'wall_end', wall, moved: false };
+          this.dragState = {
+            kind: 'wall_end',
+            wall,
+            origStart: { ...wall.start },
+            origEnd: { ...wall.end },
+            moved: false,
+          };
           return;
         }
       }
     }
 
+    // 2. Handles on selected stair (resize length, resize width, rotate)
+    if (this.selected?.type === 'stair') {
+      const st = (this.floor.stairs || []).find((s) => s.id === this.selected.id);
+      if (st) {
+        const h = this._getStairHandles(st);
+        if (Math.hypot(h.lenScr.x - pos.x, h.lenScr.y - pos.y) < 10) {
+          this.dragState = { kind: 'stair_len', stair: st, moved: false };
+          return;
+        }
+        if (Math.hypot(h.widScr.x - pos.x, h.widScr.y - pos.y) < 10) {
+          this.dragState = { kind: 'stair_wid', stair: st, moved: false };
+          return;
+        }
+        if (Math.hypot(h.rotScr.x - pos.x, h.rotScr.y - pos.y) < 10) {
+          this.dragState = { kind: 'stair_rot', stair: st, moved: false };
+          return;
+        }
+      }
+    }
+
+    // 3. Handles on selected room or floor section vertices
     if (this.selected?.type === 'room') {
       const room = (this.floor.rooms || []).find((r) => r.id === this.selected.id);
       if (room) {
         for (let i = 0; i < room.polygon.length; i++) {
           const vp = this.worldToScreen(room.polygon[i]);
           if (Math.hypot(vp.x - pos.x, vp.y - pos.y) < 10) {
-            this.dragState = { kind: 'room_vertex', room, index: i, moved: false };
+            this.dragState = { kind: 'poly_vertex', poly: room.polygon, index: i, moved: false };
             return;
           }
         }
       }
     }
 
-    // 2. Hit-test doors
+    if (this.selected?.type === 'section') {
+      const sec = (this.floor.sections || []).find((s) => s.id === this.selected.id);
+      if (sec) {
+        for (let i = 0; i < sec.polygon.length; i++) {
+          const vp = this.worldToScreen(sec.polygon[i]);
+          if (Math.hypot(vp.x - pos.x, vp.y - pos.y) < 10) {
+            this.dragState = { kind: 'poly_vertex', poly: sec.polygon, index: i, moved: false };
+            return;
+          }
+        }
+      }
+    }
+
+    // 4. Hit-test doors
     for (const door of this.floor.doors || []) {
       const wall = (this.floor.walls || []).find((w) => w.id === door.wall_id);
       if (!wall) continue;
@@ -499,10 +674,11 @@ export class FloorPlanView {
       }
     }
 
-    // 3. Hit-test stairs
+    // 5. Hit-test stairs
     for (const st of this.floor.stairs || []) {
       const sp = this.worldToScreen(st.position);
-      if (Math.hypot(sp.x - pos.x, sp.y - pos.y) < Math.max(18, (st.length_m * this.zoom) / 2)) {
+      const hitRad = Math.max(18, (Math.max(st.length_m, st.width_m) * this.zoom) / 2);
+      if (Math.hypot(sp.x - pos.x, sp.y - pos.y) < hitRad) {
         this.cb.onSelect({ type: 'stair', id: st.id });
         this.dragState = {
           kind: 'stair',
@@ -515,7 +691,7 @@ export class FloorPlanView {
       }
     }
 
-    // 4. Hit-test walls
+    // 6. Hit-test walls
     const wallHit = this._findWallNear(rawWorld, 11 / this.zoom);
     if (wallHit) {
       this.cb.onSelect({ type: 'wall', id: wallHit.wall.id });
@@ -530,15 +706,15 @@ export class FloorPlanView {
       return;
     }
 
-    // 5. Hit-test floor OOB zones
-    for (const oz of this._getFloorOobZones()) {
+    // 7. Hit-test floor OOB zones
+    for (const oz of this._getFloorOobZones(this.floor)) {
       if (pointInPolygon2D(rawWorld.x_m, rawWorld.y_m, oz.polygon_local)) {
         this.cb.onSelect({ type: oz._selType, id: oz.id });
         return;
       }
     }
 
-    // 6. Hit-test rooms
+    // 8. Hit-test rooms
     for (const room of this.floor.rooms || []) {
       if (pointInPolygon2D(rawWorld.x_m, rawWorld.y_m, room.polygon)) {
         this.cb.onSelect({ type: 'room', id: room.id });
@@ -546,7 +722,22 @@ export class FloorPlanView {
       }
     }
 
+    // 9. Hit-test floor sections
+    for (const sec of this.floor.sections || []) {
+      if (pointInPolygon2D(rawWorld.x_m, rawWorld.y_m, sec.polygon)) {
+        this.cb.onSelect({ type: 'section', id: sec.id });
+        return;
+      }
+    }
+
     this.cb.onSelect(null);
+  }
+
+  _syncFootprintGps() {
+    if (!this.building?.origin_gps || !this.building?.footprint_local) return;
+    this.building.footprint_gps = this.building.footprint_local.map((pt) =>
+      localToGps(pt, this.building.origin_gps, this.building.rotation_deg || 0)
+    );
   }
 
   _onMouseMove(e) {
@@ -592,7 +783,12 @@ export class FloorPlanView {
       this.snappedPoint = snap.point;
       this.snapType = snap.snapType;
       this.render();
-    } else if (this.tool === 'draw_room' || this.tool === 'draw_oob' || this.tool === 'measure') {
+    } else if (
+      this.tool === 'draw_room' ||
+      this.tool === 'draw_oob' ||
+      this.tool === 'draw_section' ||
+      this.tool === 'measure'
+    ) {
       const anchor =
         this.tool === 'measure'
           ? this.measurePts[0]
@@ -612,7 +808,14 @@ export class FloorPlanView {
 
   _handleDragMove(rawWorld, shiftKey) {
     const d = this.dragState;
-    if (d.kind === 'wall_start') {
+    if (d.kind === 'footprint_vertex') {
+      const fp = this.building.footprint_local;
+      const prev = fp[(d.index - 1 + fp.length) % fp.length];
+      const { point } = this._snapWorld(rawWorld, prev, shiftKey);
+      fp[d.index] = point;
+      this._syncFootprintGps();
+      d.moved = true;
+    } else if (d.kind === 'wall_start') {
       const { point } = this._snapWorld(rawWorld, d.wall.end, shiftKey, d.wall.id);
       d.wall.start = point;
       d.moved = true;
@@ -654,9 +857,28 @@ export class FloorPlanView {
       });
       d.stair.position = point;
       d.moved = true;
-    } else if (d.kind === 'room_vertex') {
-      const { point } = this._snapWorld(rawWorld);
-      d.room.polygon[d.index] = point;
+    } else if (d.kind === 'stair_len') {
+      const dist = Math.max(0.5, Math.min(25, distance2D(d.stair.position, rawWorld) * 2));
+      const snapped = this.gridSnapM > 0 ? Math.max(0.5, Math.round(dist / this.gridSnapM) * this.gridSnapM) : dist;
+      d.stair.length_m = Number(snapped.toFixed(3));
+      if (d.stair.stair_type === 'spiral') d.stair.width_m = d.stair.length_m;
+      d.moved = true;
+    } else if (d.kind === 'stair_wid') {
+      const dist = Math.max(0.4, Math.min(12, distance2D(d.stair.position, rawWorld) * 2));
+      const snapped = this.gridSnapM > 0 ? Math.max(0.4, Math.round(dist / this.gridSnapM) * this.gridSnapM) : dist;
+      d.stair.width_m = Number(snapped.toFixed(3));
+      if (d.stair.stair_type === 'spiral') d.stair.length_m = d.stair.width_m;
+      d.moved = true;
+    } else if (d.kind === 'stair_rot') {
+      const ang = (Math.atan2(
+        d.stair.position.y_m - rawWorld.y_m,
+        d.stair.position.x_m - rawWorld.x_m
+      ) * 180) / Math.PI;
+      d.stair.rotation_deg = shiftKey ? Math.round(ang / 15) * 15 : Number(ang.toFixed(1));
+      d.moved = true;
+    } else if (d.kind === 'poly_vertex') {
+      const { point } = this._snapWorld(rawWorld, null, shiftKey);
+      d.poly[d.index] = point;
       d.moved = true;
     }
   }
@@ -665,19 +887,38 @@ export class FloorPlanView {
     if (this.isPanning) {
       this.isPanning = false;
       this.panStart = null;
-      this.canvas.style.cursor = this.tool === 'select' ? 'default' : 'crosshair';
+      this.canvas.style.cursor =
+        this.tool === 'select' || this.tool === 'edit_bounds' ? 'default' : 'crosshair';
     }
     if (this.dragState) {
-      const wasMoved = this.dragState.moved;
+      const finished = this.dragState;
       this.dragState = null;
-      if (wasMoved) {
+      if (finished.moved) {
         this.cb.onDocMutated(true);
+        if (
+          finished.kind === 'wall_start' ||
+          finished.kind === 'wall_end' ||
+          finished.kind === 'wall_body'
+        ) {
+          this.cb.onWallAdjusted?.(this.building, this.floor, {
+            wall: finished.wall,
+            oldStart: finished.origStart,
+            oldEnd: finished.origEnd,
+            newStart: { ...finished.wall.start },
+            newEnd: { ...finished.wall.end },
+          });
+        } else if (finished.kind === 'footprint_vertex') {
+          this.cb.onFootprintAdjusted?.(this.building, finished.oldFootprintLocal);
+        }
       }
     }
   }
 
   _onDblClick() {
-    if ((this.tool === 'draw_room' || this.tool === 'draw_oob') && this.draftPoly.length >= 3) {
+    if (
+      (this.tool === 'draw_room' || this.tool === 'draw_oob' || this.tool === 'draw_section') &&
+      this.draftPoly.length >= 3
+    ) {
       this.finishDraft();
     } else if (this.tool === 'draw_wall' && this.wallStart) {
       this.wallStart = null;
@@ -706,7 +947,9 @@ export class FloorPlanView {
 
   _commitExactWallLength(lenMeters) {
     if (!this.wallStart || !Number.isFinite(lenMeters) || lenMeters <= 0.05) return;
-    const target = this.snappedPoint || this.hoverWorld || { x_m: this.wallStart.x_m + 1, y_m: this.wallStart.y_m };
+    const target =
+      this.snappedPoint ||
+      this.hoverWorld || { x_m: this.wallStart.x_m + 1, y_m: this.wallStart.y_m };
     let dx = target.x_m - this.wallStart.x_m;
     let dy = target.y_m - this.wallStart.y_m;
     const dist = Math.hypot(dx, dy);
@@ -750,14 +993,14 @@ export class FloorPlanView {
     return this.doc.presets.find((p) => p.id === this.doc.active_preset_id) || null;
   }
 
-  _getFloorOobZones() {
+  _getFloorOobZones(targetFloor) {
     const out = [];
     for (const z of this.doc?.zones || []) {
       if (
         z.zone_kind === 'out_of_bounds' &&
         z.polygon_local?.length >= 3 &&
         (!z.building_id || z.building_id === this.building?.id) &&
-        (!z.floor_id || z.floor_id === this.floor?.id)
+        (!z.floor_id || z.floor_id === targetFloor?.id)
       ) {
         out.push({ ...z, _selType: 'zone' });
       }
@@ -767,7 +1010,7 @@ export class FloorPlanView {
       if (
         z.polygon_local?.length >= 3 &&
         (!z.building_id || z.building_id === this.building?.id) &&
-        (!z.floor_id || z.floor_id === this.floor?.id)
+        (!z.floor_id || z.floor_id === targetFloor?.id)
       ) {
         out.push({ ...z, _selType: 'preset_oob' });
       }
@@ -776,13 +1019,28 @@ export class FloorPlanView {
   }
 
   _updateFloatingBar() {
+    if (this.tool === 'edit_bounds') {
+      this.cb.onOverlayBar({
+        html: `
+          <span><strong>Edit Building Boundary:</strong> Drag orange corners to adjust, or drag small midpoint dots to add a corner. Turn on <em>Sat Underlay</em> to align over imagery.</span>
+          <button id="btnDoneBounds" class="btn btn-primary btn-sm">Done Editing</button>
+        `,
+        bind: (el) => {
+          el.querySelector('#btnDoneBounds')?.addEventListener('click', () => {
+            this.cb.onToolReset?.();
+          });
+        },
+      });
+      return;
+    }
+
     if (this.tool === 'draw_wall') {
       this.cb.onOverlayBar({
         html: this.wallStart
           ? `
             <span><strong>Draw Wall</strong> (Shift = 45°/90°, Right-click = stop)</span>
             <input id="exactWallLen" type="text" placeholder="Exact len e.g. 12' 6&quot;" style="width:130px" />
-            <button id="btnApplyExactLen" class="btn btn-primary btn-sm">Place</button>
+            <button id="btnApplyExactLen" class="btn btn-primary btn-sm">Place Wall</button>
             <button id="btnStopWall" class="btn btn-sm">Stop Chain</button>
           `
           : `<span><strong>Draw Wall:</strong> Click to place start point. Hold Shift for 45°/90° snap.</span>`,
@@ -809,16 +1067,21 @@ export class FloorPlanView {
       return;
     }
 
-    if (this.tool === 'draw_room' || this.tool === 'draw_oob') {
-      const label = this.tool === 'draw_room' ? 'Draw Room Polygon' : 'Draw Floor OOB Zone';
+    if (this.tool === 'draw_room' || this.tool === 'draw_oob' || this.tool === 'draw_section') {
+      const label =
+        this.tool === 'draw_section'
+          ? `Draw Floor Area (${this.floor?.id || ''})`
+          : this.tool === 'draw_room'
+          ? 'Draw Room Polygon'
+          : 'Draw Floor OOB Zone';
       const cnt = this.draftPoly.length;
       const areaTxt =
         cnt >= 3 ? ` • ${formatArea(polygonArea2D(this.draftPoly), this.displayUnit)}` : '';
       this.cb.onOverlayBar({
         html: `
           <span><strong>${label}</strong> (${cnt} pts${areaTxt})</span>
-          <button id="btnFpUndoPt" class="btn btn-sm" ${cnt === 0 ? 'disabled' : ''}>Undo Pt</button>
-          <button id="btnFpFinish" class="btn btn-primary btn-sm" ${cnt < 3 ? 'disabled' : ''}>Finish</button>
+          <button id="btnFpUndoPt" class="btn btn-sm" ${cnt === 0 ? 'disabled' : ''}>Undo Point</button>
+          <button id="btnFpFinish" class="btn btn-primary btn-sm" ${cnt < 3 ? 'disabled' : ''}>Finish Shape</button>
           <button id="btnFpCancel" class="btn btn-sm">Cancel</button>
         `,
         bind: (el) => {
@@ -843,6 +1106,78 @@ export class FloorPlanView {
     this.cb.onOverlayBar(null);
   }
 
+  /* ---------------- SATELLITE UNDERLAY RENDERING ---------------- */
+  _drawSatelliteUnderlay(ctx, w, h) {
+    if (!this.showSatUnderlay || !this.building?.origin_gps) return;
+    const origin = this.building.origin_gps;
+    const rotRad = ((this.building.rotation_deg || 0) * Math.PI) / 180;
+    const originScr = this.worldToScreen({ x_m: 0, y_m: 0 });
+
+    const tileCfg = this.cb.getSatelliteTileConfig?.() || {};
+    const urlTemplate = tileCfg.urlTemplate;
+    if (!urlTemplate) return;
+
+    const latRad = (origin.lat * Math.PI) / 180;
+    const cosLat = Math.max(0.01, Math.cos(latRad));
+    const maxNativeZoom = tileCfg.maxNativeZoom || 19;
+
+    // Pick Web Mercator zoom matching current canvas px/meter
+    const idealZ = Math.round(Math.log2((156543.03392 * cosLat * this.zoom)));
+    const z = Math.max(14, Math.min(maxNativeZoom, idealZ));
+    const n = Math.pow(2, z);
+    const mPerMercPx = (156543.03392 * cosLat) / n;
+    const tileScale = mPerMercPx * this.zoom; // canvas px per Mercator tile px
+
+    const originMercX = ((origin.lng + 180) / 360) * 256 * n;
+    const originMercY =
+      ((1 - Math.log(Math.tan(latRad) + 1 / cosLat) / Math.PI) / 2) * 256 * n;
+
+    // Determine radius of tiles needed to cover viewport
+    const diagPx = Math.hypot(w, h);
+    const mercRadius = diagPx / Math.max(0.05, tileScale);
+    const minTx = Math.floor((originMercX - mercRadius) / 256);
+    const maxTx = Math.floor((originMercX + mercRadius) / 256);
+    const minTy = Math.floor((originMercY - mercRadius) / 256);
+    const maxTy = Math.floor((originMercY + mercRadius) / 256);
+
+    // Safety cap on tile count
+    if ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 49) return;
+
+    ctx.save();
+    ctx.globalAlpha = this.satOpacity;
+    ctx.translate(originScr.x, originScr.y);
+    ctx.rotate(rotRad);
+
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        if (tx < 0 || ty < 0 || tx >= n || ty >= n) continue;
+        const url = urlTemplate
+          .replace('{z}', String(z))
+          .replace('{x}', String(tx))
+          .replace('{y}', String(ty));
+        let entry = this.tileCache.get(url);
+        if (!entry) {
+          const img = new Image();
+          entry = { img, loaded: false };
+          this.tileCache.set(url, entry);
+          img.onload = () => {
+            entry.loaded = true;
+            this.render();
+          };
+          img.src = url;
+        }
+        if (entry.loaded) {
+          const drawX = (tx * 256 - originMercX) * tileScale;
+          const drawY = (ty * 256 - originMercY) * tileScale;
+          const drawSize = 256 * tileScale + 0.6;
+          ctx.drawImage(entry.img, drawX, drawY, drawSize, drawSize);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
   render() {
     if (this.canvas.classList.contains('hidden')) return;
     const ctx = this.ctx;
@@ -854,6 +1189,9 @@ export class FloorPlanView {
     ctx.fillStyle = '#0c1118';
     ctx.fillRect(0, 0, w, h);
 
+    // 0. Semi-transparent Satellite Imagery Underlay
+    this._drawSatelliteUnderlay(ctx, w, h);
+
     this._drawGrid(ctx, w, h);
 
     if (!this.building || !this.floor) {
@@ -864,131 +1202,192 @@ export class FloorPlanView {
       return;
     }
 
-    // 1. Satellite Footprint Reference Outline
+    // 1. Satellite Footprint Reference Outline (and draggable handles when Edit Bounds tool is active)
     if (this.building.footprint_local?.length >= 3) {
+      const editingBounds = this.tool === 'edit_bounds';
       this._drawPoly(ctx, this.building.footprint_local, {
-        stroke: 'rgba(245, 158, 11, 0.7)',
-        fill: 'rgba(245, 158, 11, 0.05)',
-        lineWidth: 1.8,
+        stroke: editingBounds ? '#fbbf24' : 'rgba(245, 158, 11, 0.72)',
+        fill: editingBounds ? 'rgba(245, 158, 11, 0.10)' : 'rgba(245, 158, 11, 0.04)',
+        lineWidth: editingBounds ? 2.5 : 1.8,
         dash: [8, 5],
       });
+      if (editingBounds) {
+        const fp = this.building.footprint_local;
+        for (let i = 0; i < fp.length; i++) {
+          const sp = this.worldToScreen(fp[i]);
+          this._drawHandle(ctx, sp.x, sp.y, '#f59e0b');
+          const next = fp[(i + 1) % fp.length];
+          const mid = this.worldToScreen({
+            x_m: (fp[i].x_m + next.x_m) / 2,
+            y_m: (fp[i].y_m + next.y_m) / 2,
+          });
+          ctx.save();
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.7)';
+          ctx.beginPath();
+          ctx.arc(mid.x, mid.y, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
     }
 
-    // 2. Onion-skin Ghost of adjacent floor
-    if (this.onionSkin && this.building.floors.length > 1) {
-      const sorted = [...this.building.floors].sort((a, b) => a.level_index - b.level_index);
-      const idx = sorted.findIndex((f) => f.id === this.floor.id);
-      const ghostFloor = idx > 0 ? sorted[idx - 1] : sorted[idx + 1];
-      if (ghostFloor) {
+    // 2. Determine which floor(s) to render:
+    // Strict isolation when a single layer is active; all color-coded layers ONLY when viewAllLayers === true!
+    const sortedFloors = [...(this.building.floors || [])].sort(
+      (a, b) => a.level_index - b.level_index
+    );
+    const floorsToRender = this.viewAllLayers
+      ? sortedFloors
+      : [this.floor];
+
+    const preset = this._getActivePreset();
+
+    for (const fl of floorsToRender) {
+      const layerIdx = sortedFloors.findIndex((x) => x.id === fl.id);
+      const layerColor = getFloorLayerColor(fl, layerIdx);
+      const isPrimary = !this.viewAllLayers || fl.id === this.floor.id;
+      const floorKey = `${this.building.id}:${fl.id}`;
+      const floorBlocked = preset?.blocked_floor_keys?.includes(floorKey);
+
+      ctx.save();
+      if (this.viewAllLayers && !isPrimary) {
+        ctx.globalAlpha = 0.85;
+      }
+
+      // 2a. Floor Layer Sections (decks / split-height mezzanine areas)
+      for (const sec of fl.sections || []) {
+        if (!sec.polygon || sec.polygon.length < 3) continue;
+        const isSelected = isPrimary && this.selected?.type === 'section' && this.selected.id === sec.id;
+        const col = sec.color || layerColor;
+        this._drawPoly(ctx, sec.polygon, {
+          stroke: isSelected ? '#ffffff' : col,
+          fill: this._hexToRgba(col, this.viewAllLayers ? 0.14 : 0.11),
+          lineWidth: isSelected ? 3 : 2.4,
+          dash: null,
+        });
+        const c = this.worldToScreen(polygonCentroid2D(sec.polygon));
         ctx.save();
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-        ctx.setLineDash([5, 5]);
-        ctx.lineWidth = 2;
-        for (const gw of ghostFloor.walls || []) {
-          const a = this.worldToScreen(gw.start);
-          const b = this.worldToScreen(gw.end);
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.stroke();
+        ctx.font = '700 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = col;
+        ctx.fillText(sec.name, c.x, c.y - 4);
+        ctx.font = '600 11px sans-serif';
+        ctx.fillStyle = '#e2e8f0';
+        const htLabel = `Ceil ~${formatLength(sec.ceiling_height_m, this.displayUnit)}`;
+        const elevLabel =
+          sec.elevation_m !== 0
+            ? ` • Elev ${formatLength(sec.elevation_m, this.displayUnit)}`
+            : '';
+        ctx.fillText(`${htLabel}${elevLabel}`, c.x, c.y + 11);
+        ctx.restore();
+
+        if (isSelected && this.tool === 'select') {
+          for (const vp of sec.polygon) {
+            const sp = this.worldToScreen(vp);
+            this._drawHandle(ctx, sp.x, sp.y, col);
+          }
         }
+      }
+
+      // 2b. Rooms
+      for (const room of fl.rooms || []) {
+        if (!room.polygon || room.polygon.length < 3) continue;
+        const isSelected = isPrimary && this.selected?.type === 'room' && this.selected.id === room.id;
+        const roomKey = `${floorKey}:${room.id}`;
+        const isBlocked =
+          floorBlocked ||
+          preset?.blocked_room_keys?.includes(roomKey) ||
+          (!room.allowed_by_default && !preset?.allowed_room_keys?.includes(roomKey));
+
+        const baseColor = isBlocked
+          ? '#ef4444'
+          : this.viewAllLayers
+          ? layerColor
+          : room.environment === 'outdoor'
+          ? '#22c55e'
+          : room.color || '#38bdf8';
+
+        this._drawPoly(ctx, room.polygon, {
+          stroke: isSelected ? '#ffffff' : baseColor,
+          fill: this._hexToRgba(baseColor, isBlocked ? 0.22 : 0.14),
+          lineWidth: isSelected ? 2.5 : 1.5,
+          dash: isBlocked ? [6, 4] : null,
+        });
+
+        const center = this.worldToScreen(polygonCentroid2D(room.polygon));
+        ctx.save();
+        ctx.font = '600 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isBlocked ? '#fca5a5' : '#e6edf7';
+        ctx.fillText(
+          this.viewAllLayers ? `[${fl.id}] ${room.name}` : room.name,
+          center.x,
+          center.y - 3
+        );
+        ctx.font = '10px sans-serif';
+        ctx.fillStyle = '#93a4bc';
+        const tag = isBlocked
+          ? 'OUT OF BOUNDS'
+          : `${room.environment.toUpperCase()} • ${formatArea(
+              polygonArea2D(room.polygon),
+              this.displayUnit
+            )}`;
+        ctx.fillText(tag, center.x, center.y + 11);
+        ctx.restore();
+
+        if (isSelected && this.tool === 'select') {
+          for (const vp of room.polygon) {
+            const sp = this.worldToScreen(vp);
+            this._drawHandle(ctx, sp.x, sp.y, '#38bdf8');
+          }
+        }
+      }
+
+      // 2c. Floor Dynamic OOB Zones
+      for (const oz of this._getFloorOobZones(fl)) {
+        const isSelected =
+          isPrimary &&
+          (this.selected?.type === 'zone' || this.selected?.type === 'preset_oob') &&
+          this.selected.id === oz.id;
+        this._drawPoly(ctx, oz.polygon_local, {
+          stroke: isSelected ? '#ffffff' : '#ef4444',
+          fill: 'rgba(239, 68, 68, 0.28)',
+          lineWidth: isSelected ? 2.5 : 2,
+          dash: [5, 4],
+        });
+        const center = this.worldToScreen(polygonCentroid2D(oz.polygon_local));
+        ctx.save();
+        ctx.font = '700 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fecaca';
+        ctx.fillText(`OOB: ${oz.name}`, center.x, center.y);
         ctx.restore();
       }
-    }
 
-    // 3. Rooms (shaded by indoor/outdoor + preset OOB status)
-    const preset = this._getActivePreset();
-    const floorKey = `${this.building.id}:${this.floor.id}`;
-    const floorBlocked = preset?.blocked_floor_keys?.includes(floorKey);
-
-    for (const room of this.floor.rooms || []) {
-      if (!room.polygon || room.polygon.length < 3) continue;
-      const isSelected = this.selected?.type === 'room' && this.selected.id === room.id;
-      const roomKey = `${floorKey}:${room.id}`;
-      const isBlocked =
-        floorBlocked ||
-        preset?.blocked_room_keys?.includes(roomKey) ||
-        (!room.allowed_by_default && !preset?.allowed_room_keys?.includes(roomKey));
-
-      const baseColor = isBlocked
-        ? '#ef4444'
-        : room.environment === 'outdoor'
-        ? '#22c55e'
-        : room.color || '#38bdf8';
-
-      this._drawPoly(ctx, room.polygon, {
-        stroke: isSelected ? '#ffffff' : baseColor,
-        fill: this._hexToRgba(baseColor, isBlocked ? 0.22 : 0.16),
-        lineWidth: isSelected ? 2.5 : 1.5,
-        dash: isBlocked ? [6, 4] : null,
-      });
-
-      const center = this.worldToScreen(polygonCentroid2D(room.polygon));
-      ctx.save();
-      ctx.font = '600 12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = isBlocked ? '#fca5a5' : '#e6edf7';
-      ctx.fillText(room.name, center.x, center.y - 3);
-      ctx.font = '10px sans-serif';
-      ctx.fillStyle = '#93a4bc';
-      const tag = isBlocked
-        ? 'OUT OF BOUNDS'
-        : `${room.environment.toUpperCase()} • ${formatArea(
-            polygonArea2D(room.polygon),
-            this.displayUnit
-          )}`;
-      ctx.fillText(tag, center.x, center.y + 11);
-      ctx.restore();
-
-      if (isSelected && this.tool === 'select') {
-        for (const vp of room.polygon) {
-          const sp = this.worldToScreen(vp);
-          this._drawHandle(ctx, sp.x, sp.y, '#38bdf8');
-        }
+      // 2d. Walls
+      for (const wall of fl.walls || []) {
+        const isSelected = isPrimary && this.selected?.type === 'wall' && this.selected.id === wall.id;
+        this._drawWall(ctx, wall, isSelected, this.viewAllLayers ? layerColor : null);
       }
-    }
 
-    // 4. Floor Dynamic OOB Zones
-    for (const oz of this._getFloorOobZones()) {
-      const isSelected =
-        (this.selected?.type === 'zone' || this.selected?.type === 'preset_oob') &&
-        this.selected.id === oz.id;
-      this._drawPoly(ctx, oz.polygon_local, {
-        stroke: isSelected ? '#ffffff' : '#ef4444',
-        fill: 'rgba(239, 68, 68, 0.28)',
-        lineWidth: isSelected ? 2.5 : 2,
-        dash: [5, 4],
-      });
-      const center = this.worldToScreen(polygonCentroid2D(oz.polygon_local));
-      ctx.save();
-      ctx.font = '700 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#fecaca';
-      ctx.fillText(`OOB: ${oz.name}`, center.x, center.y);
+      // 2e. Doors
+      for (const door of fl.doors || []) {
+        const wall = (fl.walls || []).find((w) => w.id === door.wall_id);
+        if (!wall) continue;
+        const isSelected = isPrimary && this.selected?.type === 'door' && this.selected.id === door.id;
+        this._drawDoor(ctx, door, wall, isSelected);
+      }
+
+      // 2f. Stairs
+      for (const st of fl.stairs || []) {
+        const isSelected = isPrimary && this.selected?.type === 'stair' && this.selected.id === st.id;
+        this._drawStair(ctx, st, isSelected, fl.id);
+      }
+
       ctx.restore();
     }
 
-    // 5. Walls
-    for (const wall of this.floor.walls || []) {
-      const isSelected = this.selected?.type === 'wall' && this.selected.id === wall.id;
-      this._drawWall(ctx, wall, isSelected);
-    }
-
-    // 6. Doors / Entryways
-    for (const door of this.floor.doors || []) {
-      const wall = (this.floor.walls || []).find((w) => w.id === door.wall_id);
-      if (!wall) continue;
-      const isSelected = this.selected?.type === 'door' && this.selected.id === door.id;
-      this._drawDoor(ctx, door, wall, isSelected);
-    }
-
-    // 7. Stairs / Ramps
-    for (const st of this.floor.stairs || []) {
-      const isSelected = this.selected?.type === 'stair' && this.selected.id === st.id;
-      this._drawStair(ctx, st, isSelected);
-    }
-
-    // 8. Active Drawing Previews
+    // 3. Active Drawing Previews
     if (this.tool === 'draw_wall' && this.wallStart && this.snappedPoint) {
       const a = this.worldToScreen(this.wallStart);
       const b = this.worldToScreen(this.snappedPoint);
@@ -1011,13 +1410,22 @@ export class FloorPlanView {
       );
     }
 
-    if ((this.tool === 'draw_room' || this.tool === 'draw_oob') && this.draftPoly.length > 0) {
+    if (
+      (this.tool === 'draw_room' || this.tool === 'draw_oob' || this.tool === 'draw_section') &&
+      this.draftPoly.length > 0
+    ) {
       const preview = this.snappedPoint ? [...this.draftPoly, this.snappedPoint] : this.draftPoly;
-      const col = this.tool === 'draw_oob' ? '#ef4444' : '#38bdf8';
+      const curIdx = sortedFloors.findIndex((x) => x.id === this.floor.id);
+      const col =
+        this.tool === 'draw_oob'
+          ? '#ef4444'
+          : this.tool === 'draw_section'
+          ? getFloorLayerColor(this.floor, curIdx)
+          : '#38bdf8';
       this._drawPoly(ctx, preview, {
         stroke: col,
         fill: this._hexToRgba(col, 0.18),
-        lineWidth: 2,
+        lineWidth: 2.2,
         dash: [5, 4],
       });
       this.draftPoly.forEach((p, idx) => {
@@ -1032,7 +1440,8 @@ export class FloorPlanView {
         {
           offset_ratio: this.hoverDoorPreview.t,
           width_m: 0.9144,
-          door_type: this.hoverDoorPreview.wall.wall_type === 'exterior' ? 'exterior_entry' : 'interior',
+          door_type:
+            this.hoverDoorPreview.wall.wall_type === 'exterior' ? 'exterior_entry' : 'interior',
         },
         this.hoverDoorPreview.wall,
         true
@@ -1065,8 +1474,8 @@ export class FloorPlanView {
       }
     }
 
-    // 9. Snap indicator
-    if (this.snappedPoint && this.tool !== 'select') {
+    // 4. Snap indicator
+    if (this.snappedPoint && this.tool !== 'select' && this.tool !== 'edit_bounds') {
       const sp = this.worldToScreen(this.snappedPoint);
       ctx.save();
       ctx.strokeStyle = this.snapType === 'endpoint' ? '#10b981' : '#60a5fa';
@@ -1077,7 +1486,7 @@ export class FloorPlanView {
       ctx.restore();
     }
 
-    // 10. Test Player Pin
+    // 5. Test Player Pin
     if (this.testPin) {
       const sp = this.worldToScreen(this.testPin);
       const r = this.testPin.evalResult;
@@ -1100,21 +1509,12 @@ export class FloorPlanView {
       );
     }
 
-    // 11. Compass Rose & Floor Blocked Banner
+    // 6. Compass Rose
     this._drawCompass(ctx, w - 42, 42, this.building.rotation_deg || 0);
-    if (floorBlocked) {
-      this._drawDimensionPill(
-        ctx,
-        w / 2,
-        24,
-        `Floor ${this.floor.id} is marked OUT OF BOUNDS in preset "${preset.name}"`,
-        '#b91c1c'
-      );
-    }
   }
 
   _drawGrid(ctx, w, h) {
-    const stepM = this.displayUnit === 'ft' ? 0.3048 * 2 : 1.0; // 2 ft or 1 m minor grid
+    const stepM = this.displayUnit === 'ft' ? 0.3048 * 2 : 1.0;
     const majorEvery = 5;
     const minWorld = this.screenToWorld(0, h);
     const maxWorld = this.screenToWorld(w, 0);
@@ -1126,7 +1526,12 @@ export class FloorPlanView {
     for (let x = startX, i = Math.round(startX / stepM); x <= maxWorld.x_m; x += stepM, i++) {
       const sx = this.panX + x * this.zoom;
       const isMajor = i % majorEvery === 0;
-      ctx.strokeStyle = i === 0 ? 'rgba(59,130,246,0.35)' : isMajor ? 'rgba(148,163,184,0.16)' : 'rgba(148,163,184,0.06)';
+      ctx.strokeStyle =
+        i === 0
+          ? 'rgba(59,130,246,0.35)'
+          : isMajor
+          ? 'rgba(148,163,184,0.16)'
+          : 'rgba(148,163,184,0.06)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(sx, 0);
@@ -1142,7 +1547,12 @@ export class FloorPlanView {
     for (let y = startY, j = Math.round(startY / stepM); y <= maxWorld.y_m; y += stepM, j++) {
       const sy = this.panY - y * this.zoom;
       const isMajor = j % majorEvery === 0;
-      ctx.strokeStyle = j === 0 ? 'rgba(59,130,246,0.35)' : isMajor ? 'rgba(148,163,184,0.16)' : 'rgba(148,163,184,0.06)';
+      ctx.strokeStyle =
+        j === 0
+          ? 'rgba(59,130,246,0.35)'
+          : isMajor
+          ? 'rgba(148,163,184,0.16)'
+          : 'rgba(148,163,184,0.06)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, sy);
@@ -1180,24 +1590,34 @@ export class FloorPlanView {
     ctx.restore();
   }
 
-  _drawWall(ctx, wall, isSelected) {
+  _drawWall(ctx, wall, isSelected, layerTint = null) {
     const a = this.worldToScreen(wall.start);
     const b = this.worldToScreen(wall.end);
     const pxThickness = Math.max(3.5, Math.min(14, (wall.thickness_m || 0.15) * this.zoom));
 
-    let color = '#e2e8f0';
-    if (wall.source === 'lidar_scan') color = '#c084fc';
-    else if (wall.wall_type === 'exterior') color = '#f8fafc';
-    else if (wall.wall_type === 'glass') color = '#38bdf8';
-    else if (wall.wall_type === 'half_wall') color = '#fbbf24';
-    else if (wall.wall_type === 'fence') color = '#84cc16';
+    let color = layerTint || '#e2e8f0';
+    if (!layerTint) {
+      if (wall.source === 'lidar_scan') color = '#c084fc';
+      else if (wall.wall_type === 'loft_open') color = '#22d3ee';
+      else if (wall.wall_type === 'loft_railing') color = '#fb923c';
+      else if (wall.wall_type === 'exterior') color = '#f8fafc';
+      else if (wall.wall_type === 'glass') color = '#38bdf8';
+      else if (wall.wall_type === 'half_wall') color = '#fbbf24';
+      else if (wall.wall_type === 'fence') color = '#84cc16';
+    }
 
     ctx.save();
     ctx.strokeStyle = isSelected ? '#3b82f6' : color;
     ctx.lineWidth = isSelected ? pxThickness + 2 : pxThickness;
     ctx.lineCap = 'round';
-    if (wall.wall_type === 'half_wall' || wall.wall_type === 'fence') {
-      ctx.setLineDash([8, 4]);
+    if (
+      wall.wall_type === 'half_wall' ||
+      wall.wall_type === 'fence' ||
+      wall.wall_type === 'loft_open'
+    ) {
+      ctx.setLineDash(wall.wall_type === 'loft_open' ? [6, 6] : [8, 4]);
+    } else if (wall.wall_type === 'loft_railing') {
+      ctx.setLineDash([3, 5]);
     }
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -1205,29 +1625,36 @@ export class FloorPlanView {
     ctx.stroke();
     ctx.restore();
 
-    // Dimension label on selected wall or walls long enough on screen
     const screenLen = Math.hypot(b.x - a.x, b.y - a.y);
     if (isSelected || screenLen > 52) {
       const lenM = distance2D(wall.start, wall.end);
       const mx = (a.x + b.x) / 2;
       const my = (a.y + b.y) / 2;
+      const loftTag =
+        wall.wall_type === 'loft_open'
+          ? ' [OPEN LOFT]'
+          : wall.wall_type === 'loft_railing'
+          ? ' [LOFT RAIL]'
+          : '';
       if (isSelected) {
         this._drawDimensionPill(
           ctx,
           mx,
           my - 14,
-          `${formatLength(lenM, this.displayUnit)}${wall.source === 'lidar_scan' ? ' (LiDAR)' : ''}`,
+          `${formatLength(lenM, this.displayUnit)}${loftTag}${
+            wall.source === 'lidar_scan' ? ' (LiDAR)' : ''
+          }`,
           '#1d4ed8'
         );
       } else {
-        const txt = formatLength(lenM, this.displayUnit);
+        const txt = `${formatLength(lenM, this.displayUnit)}${loftTag}`;
         ctx.save();
         ctx.font = '600 10px sans-serif';
         const tw = ctx.measureText(txt).width;
         ctx.fillStyle = 'rgba(12, 17, 24, 0.82)';
         ctx.fillRect(mx - tw / 2 - 4, my - 16, tw + 8, 14);
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#cbd5e1';
+        ctx.fillStyle = wall.wall_type?.startsWith('loft_') ? '#67e8f9' : '#cbd5e1';
         ctx.fillText(txt, mx, my - 6);
         ctx.restore();
       }
@@ -1264,7 +1691,6 @@ export class FloorPlanView {
         : '#f59e0b';
 
     ctx.save();
-    // Clear wall gap visually
     ctx.strokeStyle = '#0c1118';
     ctx.lineWidth = Math.max(6, (wall.thickness_m || 0.15) * this.zoom + 3);
     ctx.beginPath();
@@ -1272,7 +1698,6 @@ export class FloorPlanView {
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
 
-    // Door threshold + swing leaf
     ctx.strokeStyle = isSelected ? '#ffffff' : color;
     ctx.lineWidth = isSelected ? 3 : 2.2;
     ctx.beginPath();
@@ -1290,7 +1715,7 @@ export class FloorPlanView {
     ctx.restore();
   }
 
-  _drawStair(ctx, st, isSelected) {
+  _drawStair(ctx, st, isSelected, floorId = '') {
     const sp = this.worldToScreen(st.position);
     const wPx = st.width_m * this.zoom;
     const lPx = st.length_m * this.zoom;
@@ -1299,40 +1724,118 @@ export class FloorPlanView {
     ctx.translate(sp.x, sp.y);
     ctx.rotate((-(st.rotation_deg || 0) * Math.PI) / 180);
 
-    ctx.fillStyle = 'rgba(139, 92, 246, 0.25)';
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.28)';
     ctx.strokeStyle = isSelected ? '#ffffff' : '#a78bfa';
-    ctx.lineWidth = isSelected ? 2.5 : 1.6;
-    ctx.fillRect(-lPx / 2, -wPx / 2, lPx, wPx);
-    ctx.strokeRect(-lPx / 2, -wPx / 2, lPx, wPx);
+    ctx.lineWidth = isSelected ? 2.5 : 1.8;
 
-    // Treads
-    const steps = 6;
-    ctx.beginPath();
-    for (let i = 1; i < steps; i++) {
-      const x = -lPx / 2 + (lPx * i) / steps;
-      ctx.moveTo(x, -wPx / 2);
-      ctx.lineTo(x, wPx / 2);
+    if (st.stair_type === 'spiral') {
+      const r = Math.max(wPx, lPx) / 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Radial treads
+      const treads = 12;
+      ctx.beginPath();
+      for (let i = 0; i < treads; i++) {
+        const a = (i / treads) * Math.PI * 2;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.stroke();
+      // Center post
+      ctx.fillStyle = '#ddd6fe';
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(3, r * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+      // Spiral direction arc
+      const ccw = (st.curve_angle_deg || 90) < 0;
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.62, 0, ccw ? -Math.PI * 1.45 : Math.PI * 1.45, ccw);
+      ctx.stroke();
+    } else if (st.stair_type === 'curved') {
+      const sweepRad = (((st.curve_angle_deg ?? 90) * Math.PI) / 180) || Math.PI / 2;
+      const absSweep = Math.max(0.25, Math.min(Math.PI * 1.9, Math.abs(sweepRad)));
+      const dir = sweepRad >= 0 ? 1 : -1;
+      const midR = Math.max(wPx * 0.85, lPx / absSweep);
+      const innerR = Math.max(4, midR - wPx / 2);
+      const outerR = midR + wPx / 2;
+      const startA = -absSweep / 2;
+      const endA = absSweep / 2;
+
+      ctx.translate(0, dir > 0 ? midR : -midR);
+      ctx.beginPath();
+      if (dir > 0) {
+        ctx.arc(0, 0, outerR, -Math.PI / 2 + startA, -Math.PI / 2 + endA, false);
+        ctx.arc(0, 0, innerR, -Math.PI / 2 + endA, -Math.PI / 2 + startA, true);
+      } else {
+        ctx.arc(0, 0, outerR, Math.PI / 2 - startA, Math.PI / 2 - endA, true);
+        ctx.arc(0, 0, innerR, Math.PI / 2 - endA, Math.PI / 2 - startA, false);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Radial treads along curve
+      const steps = 8;
+      ctx.beginPath();
+      for (let i = 1; i < steps; i++) {
+        const frac = i / steps;
+        const a = dir > 0 ? -Math.PI / 2 + startA + absSweep * frac : Math.PI / 2 - startA - absSweep * frac;
+        ctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+        ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+      }
+      ctx.stroke();
+    } else {
+      // Straight stairs / ramp / ladder / elevator
+      ctx.fillRect(-lPx / 2, -wPx / 2, lPx, wPx);
+      ctx.strokeRect(-lPx / 2, -wPx / 2, lPx, wPx);
+
+      const steps = Math.max(4, Math.round(st.length_m * 3));
+      ctx.beginPath();
+      for (let i = 1; i < steps; i++) {
+        const x = -lPx / 2 + (lPx * i) / steps;
+        ctx.moveTo(x, -wPx / 2);
+        ctx.lineTo(x, wPx / 2);
+      }
+      ctx.stroke();
+
+      // Direction arrow
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-lPx * 0.35, 0);
+      ctx.lineTo(lPx * 0.35, 0);
+      ctx.lineTo(lPx * 0.2, -5);
+      ctx.moveTo(lPx * 0.35, 0);
+      ctx.lineTo(lPx * 0.2, 5);
+      ctx.stroke();
     }
-    ctx.stroke();
-
-    // Direction arrow
-    ctx.strokeStyle = '#e9d5ff';
-    ctx.beginPath();
-    ctx.moveTo(-lPx * 0.35, 0);
-    ctx.lineTo(lPx * 0.35, 0);
-    ctx.lineTo(lPx * 0.2, -5);
-    ctx.moveTo(lPx * 0.35, 0);
-    ctx.lineTo(lPx * 0.2, 5);
-    ctx.stroke();
 
     ctx.restore();
 
+    // Label below stair
     ctx.save();
     ctx.font = '600 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ddd6fe';
-    ctx.fillText(st.target_floor_id ? `→ ${st.target_floor_id}` : st.label, sp.x, sp.y + wPx / 2 + 12);
+    ctx.fillStyle = '#e9d5ff';
+    const labelTxt = st.target_floor_id
+      ? `${this.viewAllLayers ? `${floorId} ` : ''}→ ${st.target_floor_id}`
+      : st.label;
+    ctx.fillText(labelTxt, sp.x, sp.y + Math.max(wPx, st.stair_type === 'spiral' ? lPx : wPx) / 2 + 13);
     ctx.restore();
+
+    // Resize & Rotate handles when selected in Select mode
+    if (isSelected && this.tool === 'select') {
+      const h = this._getStairHandles(st);
+      this._drawHandle(ctx, h.lenScr.x, h.lenScr.y, '#a78bfa');
+      if (st.stair_type !== 'spiral') {
+        this._drawHandle(ctx, h.widScr.x, h.widScr.y, '#38bdf8');
+      }
+      this._drawHandle(ctx, h.rotScr.x, h.rotScr.y, '#f59e0b');
+    }
   }
 
   _drawHandle(ctx, x, y, fill) {
@@ -1366,12 +1869,11 @@ export class FloorPlanView {
   }
 
   _drawCompass(ctx, cx, cy, rotationDeg) {
-    // True North vector in local screen coords: (+sin(rot), -cos(rot))
     const rad = (rotationDeg * Math.PI) / 180;
     const nx = Math.sin(rad);
     const ny = -Math.cos(rad);
     ctx.save();
-    ctx.fillStyle = 'rgba(15, 20, 28, 0.8)';
+    ctx.fillStyle = 'rgba(15, 20, 28, 0.82)';
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 1.5;
     ctx.beginPath();

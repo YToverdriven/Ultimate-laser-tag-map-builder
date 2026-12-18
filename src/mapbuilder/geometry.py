@@ -634,3 +634,155 @@ def process_lidar_import(payload: LidarWireframeImport) -> list[WallSegment]:
             )
         )
     return result
+
+
+def build_navigation_graph(doc: MapDocument) -> dict[str, list[dict]]:
+    """Build a Master-ready pathfinding graph (nodes + edges) across rooms, doors, stairs, and levels.
+
+    Automatically creates nodes for room centers, doorways (including indoor<->outdoor exterior
+    entryways), staircase endpoints, and user-placed NavNodes, then connects traversable paths.
+    """
+    nodes: list[dict] = []
+    edges: list[dict] = []
+
+    for bldg in doc.buildings:
+        floor_by_id = {fl.id: fl for fl in bldg.floors}
+        stair_nodes_by_floor: dict[str, list[dict]] = {}
+
+        for fl in bldg.floors:
+            floor_nodes: list[dict] = []
+            wall_by_id = {w.id: w for w in fl.walls}
+
+            def _elevation_at(pt: Point2D) -> float:
+                for sec in fl.sections:
+                    if sec.polygon and point_in_polygon_2d(pt.x_m, pt.y_m, sec.polygon):
+                        return sec.elevation_m
+                return fl.elevation_m
+
+            # Room center nodes
+            for rm in fl.rooms:
+                if not rm.polygon:
+                    continue
+                cx = sum(p.x_m for p in rm.polygon) / len(rm.polygon)
+                cy = sum(p.y_m for p in rm.polygon) / len(rm.polygon)
+                pt = Point2D(x_m=round(cx, 3), y_m=round(cy, 3))
+                node = {
+                    "id": f"nav_room_{bldg.id}_{fl.id}_{rm.id}",
+                    "building_id": bldg.id,
+                    "floor_id": fl.id,
+                    "room_id": rm.id,
+                    "node_type": "room_center",
+                    "x_m": pt.x_m,
+                    "y_m": pt.y_m,
+                    "elevation_m": _elevation_at(pt),
+                    "label": rm.name,
+                }
+                nodes.append(node)
+                floor_nodes.append(node)
+
+            # Door / entryway nodes
+            for door in fl.doors:
+                if door.door_type == "locked" or not door.is_open:
+                    continue
+                wall = wall_by_id.get(door.wall_id)
+                if not wall:
+                    continue
+                px = wall.start.x_m + (wall.end.x_m - wall.start.x_m) * door.offset_ratio
+                py = wall.start.y_m + (wall.end.y_m - wall.start.y_m) * door.offset_ratio
+                pt = Point2D(x_m=round(px, 3), y_m=round(py, 3))
+                node = {
+                    "id": f"nav_door_{bldg.id}_{fl.id}_{door.id}",
+                    "building_id": bldg.id,
+                    "floor_id": fl.id,
+                    "room_id": None,
+                    "node_type": "exterior_entry" if door.door_type == "exterior_entry" else "door",
+                    "x_m": pt.x_m,
+                    "y_m": pt.y_m,
+                    "elevation_m": _elevation_at(pt),
+                    "label": door.label or door.door_type,
+                }
+                nodes.append(node)
+                floor_nodes.append(node)
+
+            # Staircase nodes
+            for st in fl.stairs:
+                pt = st.position
+                node = {
+                    "id": f"nav_stair_{bldg.id}_{fl.id}_{st.id}",
+                    "building_id": bldg.id,
+                    "floor_id": fl.id,
+                    "room_id": None,
+                    "node_type": "stair",
+                    "stair_type": st.stair_type,
+                    "target_floor_id": st.target_floor_id,
+                    "x_m": round(pt.x_m, 3),
+                    "y_m": round(pt.y_m, 3),
+                    "elevation_m": _elevation_at(pt),
+                    "label": st.label,
+                }
+                nodes.append(node)
+                floor_nodes.append(node)
+                stair_nodes_by_floor.setdefault(fl.id, []).append(node)
+
+            # Custom user waypoints
+            for custom in fl.nav_nodes:
+                node = {
+                    "id": custom.id,
+                    "building_id": bldg.id,
+                    "floor_id": fl.id,
+                    "room_id": custom.room_id,
+                    "node_type": custom.node_type,
+                    "x_m": round(custom.position.x_m, 3),
+                    "y_m": round(custom.position.y_m, 3),
+                    "elevation_m": custom.elevation_m,
+                    "label": custom.label,
+                }
+                nodes.append(node)
+                floor_nodes.append(node)
+
+            # Connect doors/stairs to nearby room centers on the same floor
+            room_nodes = [n for n in floor_nodes if n["node_type"] == "room_center"]
+            transit_nodes = [n for n in floor_nodes if n["node_type"] in ("door", "exterior_entry", "stair", "waypoint")]
+            for tn in transit_nodes:
+                # Connect to closest up to 2 room centers (e.g. a door links two adjacent rooms)
+                ranked = sorted(
+                    room_nodes,
+                    key=lambda rn: math.hypot(rn["x_m"] - tn["x_m"], rn["y_m"] - tn["y_m"]),
+                )
+                for rn in ranked[:2]:
+                    dist = round(math.hypot(rn["x_m"] - tn["x_m"], rn["y_m"] - tn["y_m"]), 3)
+                    edges.append(
+                        {
+                            "from_node_id": tn["id"],
+                            "to_node_id": rn["id"],
+                            "distance_m": dist,
+                            "edge_type": "door" if tn["node_type"] in ("door", "exterior_entry") else "walk",
+                            "bidirectional": True,
+                        }
+                    )
+
+        # Inter-floor stair edges
+        for fl_id, st_nodes in stair_nodes_by_floor.items():
+            for sn in st_nodes:
+                target_fl_id = sn.get("target_floor_id")
+                if not target_fl_id or target_fl_id not in floor_by_id:
+                    continue
+                target_stairs = stair_nodes_by_floor.get(target_fl_id, [])
+                if target_stairs:
+                    closest = min(
+                        target_stairs,
+                        key=lambda tn: math.hypot(tn["x_m"] - sn["x_m"], tn["y_m"] - sn["y_m"]),
+                    )
+                    dz = abs(closest["elevation_m"] - sn["elevation_m"])
+                    dxy = math.hypot(closest["x_m"] - sn["x_m"], closest["y_m"] - sn["y_m"])
+                    edges.append(
+                        {
+                            "from_node_id": sn["id"],
+                            "to_node_id": closest["id"],
+                            "distance_m": round(math.hypot(dxy, dz), 3),
+                            "edge_type": "stair",
+                            "bidirectional": True,
+                        }
+                    )
+
+    return {"nodes": nodes, "edges": edges}

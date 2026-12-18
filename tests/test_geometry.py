@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from mapbuilder.geometry import (  # noqa: E402
+    build_navigation_graph,
     compute_building_frame,
     evaluate_location,
     gps_to_local,
@@ -188,3 +189,15 @@ def test_lidar_import_squares_and_snaps_corners():
     assert walls[0].end.y_m == walls[1].start.y_m
     # Wall 1 should be horizontal after orthogonal snap + corner join
     assert abs(walls[0].start.y_m - walls[0].end.y_m) < 0.05
+
+
+def test_navigation_graph_links_rooms_doors_and_multi_floor_stairs():
+    doc = build_sample_neighborhood_map()
+    nav = build_navigation_graph(doc)
+    node_types = {n["node_type"] for n in nav["nodes"]}
+    edge_types = {e["edge_type"] for e in nav["edges"]}
+    assert "room_center" in node_types
+    assert "exterior_entry" in node_types
+    assert "stair" in node_types
+    assert "door" in edge_types
+    assert "stair" in edge_types

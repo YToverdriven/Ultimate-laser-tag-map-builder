@@ -30,10 +30,20 @@ AudioProfile = Literal[
     "indoor_large",
     "basement",
 ]
-WallType = Literal["exterior", "interior", "half_wall", "glass", "fence"]
+WallType = Literal[
+    "exterior",
+    "interior",
+    "half_wall",
+    "glass",
+    "fence",
+    "loft_open",
+    "loft_railing",
+]
 WallSource = Literal["manual", "footprint", "lidar_scan"]
 DoorType = Literal["interior", "exterior_entry", "archway", "locked"]
-StairType = Literal["stairs", "ramp", "ladder", "elevator"]
+StairType = Literal["stairs", "spiral", "curved", "ramp", "ladder", "elevator"]
+NavNodeType = Literal["waypoint", "door", "exterior_entry", "stair", "room_center"]
+NavEdgeType = Literal["walk", "door", "stair", "exterior_transition"]
 BuildingPresetPolicy = Literal["allowed", "exterior_only", "out_of_bounds"]
 GeoZoneKind = Literal["playable_area", "outdoor_zone", "indoor_zone", "out_of_bounds"]
 
@@ -111,16 +121,53 @@ class DoorOpening(BaseModel):
 
 
 class StairConnector(BaseModel):
-    """Vertical connector linking two floor levels."""
+    """Vertical connector linking two floor levels (straight, spiral, curved, ramp, etc.)."""
 
     id: str = Field(default_factory=lambda: new_id("stair"))
     position: Point2D
-    width_m: float = Field(default=1.1, ge=0.4, le=10.0)
-    length_m: float = Field(default=2.6, ge=0.5, le=20.0)
+    width_m: float = Field(default=1.1, ge=0.4, le=12.0)
+    length_m: float = Field(default=2.6, ge=0.5, le=25.0)
     rotation_deg: float = 0.0
     stair_type: StairType = "stairs"
+    curve_angle_deg: float = Field(default=90.0, ge=-360.0, le=360.0)
+    rise_height_m: float | None = Field(default=None, ge=0.3, le=30.0)
     target_floor_id: str = ""
     label: str = "Stairs"
+
+
+class FloorSection(BaseModel):
+    """Sub-footprint deck/mezzanine area on a floor layer with independent elevation & ceiling height."""
+
+    id: str = Field(default_factory=lambda: new_id("sec"))
+    name: str = Field(default="Floor Section", min_length=1, max_length=120)
+    polygon: list[Point2D] = Field(default_factory=list)
+    elevation_m: float = 0.0
+    ceiling_height_m: float = Field(default=2.7432, ge=1.0, le=25.0)
+    color: str = ""
+    notes: str = ""
+
+
+class NavNode(BaseModel):
+    """Navigation waypoint node for Master pathfinding and route calculation."""
+
+    id: str = Field(default_factory=lambda: new_id("nav"))
+    position: Point2D
+    floor_id: str = "1F"
+    building_id: str = ""
+    room_id: str | None = None
+    node_type: NavNodeType = "waypoint"
+    elevation_m: float = 0.0
+    label: str = ""
+
+
+class NavEdge(BaseModel):
+    """Traversable navigation edge connecting two NavNodes."""
+
+    from_node_id: str
+    to_node_id: str
+    distance_m: float = Field(..., ge=0.0)
+    edge_type: NavEdgeType = "walk"
+    bidirectional: bool = True
 
 
 class RoomZone(BaseModel):
@@ -144,12 +191,15 @@ class FloorPlan(BaseModel):
     name: str = Field(default="1st Floor", min_length=1, max_length=80)
     level_index: int = 0
     elevation_m: float = 0.0
-    ceiling_height_m: float = Field(default=2.7432, ge=1.5, le=20.0)  # 9 ft default
+    ceiling_height_m: float = Field(default=2.7432, ge=1.0, le=25.0)  # 9 ft default
     default_environment: EnvironmentType = "indoor"
+    layer_color: str = ""
+    sections: list[FloorSection] = Field(default_factory=list)
     walls: list[WallSegment] = Field(default_factory=list)
     doors: list[DoorOpening] = Field(default_factory=list)
     stairs: list[StairConnector] = Field(default_factory=list)
     rooms: list[RoomZone] = Field(default_factory=list)
+    nav_nodes: list[NavNode] = Field(default_factory=list)
 
 
 class Building(BaseModel):

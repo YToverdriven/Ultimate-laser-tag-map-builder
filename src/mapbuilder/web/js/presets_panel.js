@@ -33,7 +33,45 @@ function renderInspectorTab(container, ctx) {
   }
 
   if (!selected) {
+    const floorSettingsHtml =
+      ctx.viewMode === 'floorplan' && activeFloor && activeBuilding
+        ? `
+      <div class="card">
+        <div class="card-title">
+          Floor Layer: ${esc(activeFloor.id)}
+          <span class="badge badge-blue">Level ${activeFloor.level_index}</span>
+        </div>
+        <div class="field">
+          <label>Floor Name</label>
+          <input id="flName" type="text" value="${esc(activeFloor.name)}" />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Floor Elevation (${displayUnit})</label>
+            <input id="flElev" type="text" value="${esc(formatLength(activeFloor.elevation_m, displayUnit))}" />
+          </div>
+          <div class="field">
+            <label>Ceiling / Next Floor (${displayUnit})</label>
+            <input id="flCeil" type="text" value="${esc(formatLength(activeFloor.ceiling_height_m, displayUnit))}" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Default Environment</label>
+          <select id="flEnv">
+            <option value="indoor" ${activeFloor.default_environment === 'indoor' ? 'selected' : ''}>Indoor</option>
+            <option value="outdoor" ${activeFloor.default_environment === 'outdoor' ? 'selected' : ''}>Outdoor (Roof / Deck)</option>
+          </select>
+        </div>
+        ${
+          activeBuilding.floors.length > 1
+            ? '<button id="btnDeleteFloor" class="btn btn-danger btn-sm">Delete Floor</button>'
+            : ''
+        }
+      </div>`
+        : '';
+
     container.innerHTML = `
+      ${floorSettingsHtml}
       <div class="card">
         <div class="card-title">Map Settings <span class="badge badge-blue">${esc(doc.map_kind === 'hybrid' ? 'Hybrid GPS' : 'Indoor Only')}</span></div>
         <div class="field">
@@ -51,19 +89,36 @@ function renderInspectorTab(container, ctx) {
             <option value="indoor" ${doc.default_environment === 'indoor' ? 'selected' : ''}>Indoor (Enclosed Audio)</option>
           </select>
         </div>
-      </div>
-      <div class="card">
-        <div class="card-title">Quick Guide</div>
-        <p class="muted">
-          ${
-            doc.map_kind === 'hybrid'
-              ? '• Use left toolbar icons to lasso <strong>Buildings</strong>, <strong>Playable Outdoor Areas</strong>, <strong>Audio Zones</strong>, or <strong>Dynamic OOB</strong>.<br>• Double-click any building (or select it) to build multi-level indoor floor plans.<br>• Use <strong>Presets &amp; OOB</strong> to toggle yards, buildings, floors, and rooms per game.'
-              : '• Use left toolbar icons to draw <strong>Walls</strong> (type exact lengths!), <strong>Rooms</strong>, <strong>Doors</strong>, <strong>Stairs</strong>, and <strong>Floor OOB</strong>.<br>• Drag any wall endpoint in <strong>Select</strong> mode to adjust dimensions anytime.<br>• Add multiple levels using <strong>+ Level</strong> above.'
-          }
-        </p>
-        <button id="btnDeleteMap" class="btn btn-danger btn-sm">Delete This Map</button>
+        <button id="btnDeleteMap" class="btn btn-danger btn-sm">Delete Map</button>
       </div>
     `;
+    if (ctx.viewMode === 'floorplan' && activeFloor && activeBuilding) {
+      container.querySelector('#flName').addEventListener('change', (e) => {
+        activeFloor.name = e.target.value.trim() || activeFloor.id;
+        ctx.onMutate(true);
+      });
+      container.querySelector('#flElev').addEventListener('change', (e) => {
+        const m = parseLengthToMeters(e.target.value, displayUnit);
+        if (m !== null) {
+          activeFloor.elevation_m = Number(m.toFixed(3));
+          ctx.onMutate(true);
+        }
+      });
+      container.querySelector('#flCeil').addEventListener('change', (e) => {
+        const m = parseLengthToMeters(e.target.value, displayUnit);
+        if (m !== null && m >= 1.0) {
+          activeFloor.ceiling_height_m = Number(m.toFixed(3));
+          ctx.onMutate(true);
+        }
+      });
+      container.querySelector('#flEnv').addEventListener('change', (e) => {
+        activeFloor.default_environment = e.target.value;
+        ctx.onMutate(true);
+      });
+      container.querySelector('#btnDeleteFloor')?.addEventListener('click', () => {
+        ctx.onDeleteFloor(activeFloor.id);
+      });
+    }
     container.querySelector('#inspMapName').addEventListener('change', (e) => {
       doc.name = e.target.value.trim() || 'Untitled Map';
       ctx.onMutate(true);
@@ -349,6 +404,8 @@ function renderInspectorTab(container, ctx) {
           <select id="wallType">
             <option value="exterior" ${wall.wall_type === 'exterior' ? 'selected' : ''}>Exterior Wall</option>
             <option value="interior" ${wall.wall_type === 'interior' ? 'selected' : ''}>Interior Wall</option>
+            <option value="loft_open" ${wall.wall_type === 'loft_open' ? 'selected' : ''}>Open Loft Edge (No Wall)</option>
+            <option value="loft_railing" ${wall.wall_type === 'loft_railing' ? 'selected' : ''}>Loft Railing / Balcony</option>
             <option value="half_wall" ${wall.wall_type === 'half_wall' ? 'selected' : ''}>Half-Wall / Cover</option>
             <option value="glass" ${wall.wall_type === 'glass' ? 'selected' : ''}>Window / Glass</option>
             <option value="fence" ${wall.wall_type === 'fence' ? 'selected' : ''}>Fence / Barrier</option>
@@ -357,6 +414,7 @@ function renderInspectorTab(container, ctx) {
         <div class="field checkbox-field">
           <label><input id="wallBlocksIr" type="checkbox" ${wall.blocks_ir ? 'checked' : ''} /> Blocks Laser / IR Shots</label>
         </div>
+        <p class="muted">Tip: Click <strong>Split Wall</strong> to make just one section of a wall an Open Loft.</p>
         <div class="field-row">
           <button id="btnSplitWall" class="btn btn-sm">Split Wall</button>
           <button id="btnDeleteWall" class="btn btn-danger btn-sm">Delete Wall</button>
@@ -367,6 +425,8 @@ function renderInspectorTab(container, ctx) {
     container.querySelector('#wallLen').addEventListener('change', (e) => {
       const targetM = parseLengthToMeters(e.target.value, displayUnit);
       if (targetM && targetM > 0.05) {
+        const oldStart = { ...wall.start };
+        const oldEnd = { ...wall.end };
         const dx = wall.end.x_m - wall.start.x_m;
         const dy = wall.end.y_m - wall.start.y_m;
         const cur = Math.hypot(dx, dy) || 1;
@@ -375,6 +435,13 @@ function renderInspectorTab(container, ctx) {
           y_m: Number((wall.start.y_m + (dy / cur) * targetM).toFixed(4)),
         };
         ctx.onMutate(true);
+        ctx.onWallAdjusted?.(activeBuilding, activeFloor, {
+          wall,
+          oldStart,
+          oldEnd,
+          newStart: { ...wall.start },
+          newEnd: { ...wall.end },
+        });
       }
     });
     container.querySelector('#wallThick').addEventListener('change', (e) => {
@@ -386,7 +453,7 @@ function renderInspectorTab(container, ctx) {
     });
     container.querySelector('#wallType').addEventListener('change', (e) => {
       wall.wall_type = e.target.value;
-      wall.blocks_ir = wall.wall_type !== 'glass';
+      wall.blocks_ir = !['glass', 'loft_open', 'loft_railing'].includes(wall.wall_type);
       ctx.onMutate(true);
     });
     container.querySelector('#wallBlocksIr').addEventListener('change', (e) => {
@@ -540,6 +607,81 @@ function renderInspectorTab(container, ctx) {
     return;
   }
 
+  // FLOOR SECTION INSPECTOR (Multi-height floor deck / loft section)
+  if (selected.type === 'section' && activeFloor) {
+    const sec = (activeFloor.sections || []).find((s) => s.id === selected.id);
+    if (!sec) return;
+    const areaSqM = polygonArea2D(sec.polygon);
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-title">Floor Section <span class="badge badge-purple">${esc(activeFloor.id)}</span></div>
+        <div class="field">
+          <label>Section Name</label>
+          <input id="secName" type="text" value="${esc(sec.name)}" />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Ceiling / Next Floor (${displayUnit})</label>
+            <input id="secCeil" type="text" value="${esc(formatLength(sec.ceiling_height_m, displayUnit))}" />
+          </div>
+          <div class="field">
+            <label>Floor Elevation (${displayUnit})</label>
+            <input id="secElev" type="text" value="${esc(formatLength(sec.elevation_m, displayUnit))}" />
+          </div>
+        </div>
+        <div class="muted">Area: <strong>${esc(formatArea(areaSqM, displayUnit))}</strong> • Drag corners in Select mode to resize.</div>
+        <div class="field-row">
+          <button id="btnTraceSecWalls" class="btn btn-sm">Trace Walls</button>
+          <button id="btnDeleteSec" class="btn btn-danger btn-sm">Delete Section</button>
+        </div>
+      </div>
+    `;
+    container.querySelector('#secName').addEventListener('change', (e) => {
+      sec.name = e.target.value.trim() || 'Floor Section';
+      ctx.onMutate(true);
+    });
+    container.querySelector('#secCeil').addEventListener('change', (e) => {
+      const m = parseLengthToMeters(e.target.value, displayUnit);
+      if (m !== null && m >= 1.0) {
+        sec.ceiling_height_m = Number(m.toFixed(3));
+        ctx.onMutate(true);
+      }
+    });
+    container.querySelector('#secElev').addEventListener('change', (e) => {
+      const m = parseLengthToMeters(e.target.value, displayUnit);
+      if (m !== null) {
+        sec.elevation_m = Number(m.toFixed(3));
+        ctx.onMutate(true);
+      }
+    });
+    container.querySelector('#btnTraceSecWalls').addEventListener('click', () => {
+      const pts = sec.polygon || [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        activeFloor.walls.push({
+          id: uid('wall'),
+          start: { x_m: a.x_m, y_m: a.y_m },
+          end: { x_m: b.x_m, y_m: b.y_m },
+          thickness_m: 0.15,
+          wall_type: 'interior',
+          source: 'manual',
+          label: '',
+          blocks_movement: true,
+          blocks_ir: true,
+          confidence: null,
+        });
+      }
+      ctx.onMutate(true);
+    });
+    container.querySelector('#btnDeleteSec').addEventListener('click', () => {
+      activeFloor.sections = activeFloor.sections.filter((s) => s.id !== sec.id);
+      ctx.onSelect(null);
+      ctx.onMutate(true);
+    });
+    return;
+  }
+
   // STAIR INSPECTOR
   if (selected.type === 'stair' && activeFloor && activeBuilding) {
     const stair = activeFloor.stairs.find((s) => s.id === selected.id);
@@ -553,29 +695,43 @@ function renderInspectorTab(container, ctx) {
           )}</option>`
       )
       .join('');
+    const showCurve = stair.stair_type === 'curved' || stair.stair_type === 'spiral';
     container.innerHTML = `
       <div class="card">
-        <div class="card-title">Stairs / Level Connector</div>
+        <div class="card-title">Staircase / Level Link</div>
         <div class="field">
           <label>Label</label>
           <input id="stairLabel" type="text" value="${esc(stair.label)}" />
         </div>
         <div class="field-row">
           <div class="field">
-            <label>Type</label>
+            <label>Stair Style</label>
             <select id="stairType">
-              <option value="stairs" ${stair.stair_type === 'stairs' ? 'selected' : ''}>Stairs</option>
+              <option value="stairs" ${stair.stair_type === 'stairs' ? 'selected' : ''}>Straight Stairs</option>
+              <option value="spiral" ${stair.stair_type === 'spiral' ? 'selected' : ''}>Spiral Staircase</option>
+              <option value="curved" ${stair.stair_type === 'curved' ? 'selected' : ''}>Curved Staircase</option>
               <option value="ramp" ${stair.stair_type === 'ramp' ? 'selected' : ''}>Ramp</option>
               <option value="ladder" ${stair.stair_type === 'ladder' ? 'selected' : ''}>Ladder</option>
               <option value="elevator" ${stair.stair_type === 'elevator' ? 'selected' : ''}>Elevator</option>
             </select>
           </div>
           <div class="field">
-            <label>Links To Level</label>
+            <label>Connects To Floor</label>
             <select id="stairTarget">
-              <option value="">(Unlinked)</option>
+              <option value="">(Select Floor)</option>
               ${floorOpts}
+              <option value="__ADD_NEW_FLOOR__">+ Add New Floor...</option>
             </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>${stair.stair_type === 'spiral' ? 'Diameter' : 'Length'}</label>
+            <input id="stairLen" type="text" value="${esc(formatLength(stair.length_m, displayUnit))}" />
+          </div>
+          <div class="field">
+            <label>Width</label>
+            <input id="stairWid" type="text" value="${esc(formatLength(stair.width_m, displayUnit))}" />
           </div>
         </div>
         <div class="field-row">
@@ -583,11 +739,17 @@ function renderInspectorTab(container, ctx) {
             <label>Rotation (°)</label>
             <input id="stairRot" type="number" step="15" value="${stair.rotation_deg}" />
           </div>
+          ${
+            showCurve
+              ? `
           <div class="field">
-            <label>Length</label>
-            <input id="stairLen" type="text" value="${esc(formatLength(stair.length_m, displayUnit))}" />
-          </div>
+            <label>${stair.stair_type === 'spiral' ? 'Spiral Dir (+CW / -CCW)' : 'Curve Angle (°)'}</label>
+            <input id="stairCurve" type="number" step="15" min="-360" max="360" value="${stair.curve_angle_deg ?? 90}" />
+          </div>`
+              : ''
+          }
         </div>
+        <p class="muted">Tip: Drag purple/blue/amber handles on canvas to resize or rotate directly.</p>
         <button id="btnDeleteStair" class="btn btn-danger btn-sm">Delete Stairs</button>
       </div>
     `;
@@ -597,10 +759,27 @@ function renderInspectorTab(container, ctx) {
     });
     container.querySelector('#stairType').addEventListener('change', (e) => {
       stair.stair_type = e.target.value;
+      if (stair.stair_type === 'spiral') {
+        const d = Math.max(1.2, Math.min(stair.width_m, stair.length_m));
+        stair.width_m = d;
+        stair.length_m = d;
+      }
       ctx.onMutate(true);
     });
     container.querySelector('#stairTarget').addEventListener('change', (e) => {
+      if (e.target.value === '__ADD_NEW_FLOOR__') {
+        const newFloorId = ctx.onAddFloorAndReturnId?.();
+        if (newFloorId) {
+          stair.target_floor_id = newFloorId;
+          stair.label = `Stairs to ${newFloorId}`;
+          ctx.onMutate(true);
+        } else {
+          ctx.onMutate(false);
+        }
+        return;
+      }
       stair.target_floor_id = e.target.value;
+      if (stair.target_floor_id) stair.label = `Stairs to ${stair.target_floor_id}`;
       ctx.onMutate(true);
     });
     container.querySelector('#stairRot').addEventListener('change', (e) => {
@@ -609,8 +788,24 @@ function renderInspectorTab(container, ctx) {
     });
     container.querySelector('#stairLen').addEventListener('change', (e) => {
       const m = parseLengthToMeters(e.target.value, displayUnit);
-      if (m && m >= 0.5 && m <= 20) {
+      if (m && m >= 0.5 && m <= 25) {
         stair.length_m = Number(m.toFixed(3));
+        if (stair.stair_type === 'spiral') stair.width_m = stair.length_m;
+        ctx.onMutate(true);
+      }
+    });
+    container.querySelector('#stairWid').addEventListener('change', (e) => {
+      const m = parseLengthToMeters(e.target.value, displayUnit);
+      if (m && m >= 0.4 && m <= 12) {
+        stair.width_m = Number(m.toFixed(3));
+        if (stair.stair_type === 'spiral') stair.length_m = stair.width_m;
+        ctx.onMutate(true);
+      }
+    });
+    container.querySelector('#stairCurve')?.addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      if (Number.isFinite(v)) {
+        stair.curve_angle_deg = Math.max(-360, Math.min(360, v));
         ctx.onMutate(true);
       }
     });

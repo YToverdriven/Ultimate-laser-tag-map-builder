@@ -32,4 +32,9 @@ export const ICONS = {
   fit: `<svg ${BASE}><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
   onion: `<svg ${BASE}><rect x="3" y="7" width="12" height="12" rx="1" opacity="0.45"/><rect x="9" y="3" width="12" height="12" rx="1"/></svg>`,
   key: `<svg ${BASE}><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3"/><path d="M17 6l3 3"/><path d="M14.5 8.5l2.5 2.5"/></svg>`,
+  home: `<svg ${BASE}><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9 20v-6h6v6"/></svg>`,
+  floorArea: `<svg ${BASE}><rect x="3" y="4" width="18" height="16" rx="1.5" stroke-dasharray="4 2"/><path d="M7 9h10M7 15h6"/></svg>`,
+  editBounds: `<svg ${BASE}><polygon points="4 6 19 4 20 18 5 19" stroke-dasharray="4 3"/><circle cx="4" cy="6" r="2" fill="currentColor"/><circle cx="19" cy="4" r="2" fill="currentColor"/><circle cx="20" cy="18" r="2" fill="currentColor"/><circle cx="5" cy="19" r="2" fill="currentColor"/></svg>`,
+  square90: `<svg ${BASE}><path d="M5 19V5h14"/><path d="M5 12h7v7"/></svg>`,
+  satelliteOverlay: `<svg ${BASE}><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4a11 11 0 0 1 0 16M12 4a11 11 0 0 0 0 16"/></svg>`,
 };

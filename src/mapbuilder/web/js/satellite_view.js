@@ -1,6 +1,13 @@
 /* Satellite / GPS Map Workspace powered by Leaflet + Esri World Imagery (no API key) */
 
-import { computeBuildingFrame, gpsPolygonAreaSqM, gpsToLocal } from './geo.js';
+import {
+  computeBuildingFrame,
+  gpsPolygonAreaSqM,
+  gpsToLocal,
+  localPolygonToGps,
+  snapOrthoLatLng,
+  squareLocalPolygon90,
+} from './geo.js';
 import { formatArea, formatLength, slugifyZoneId, uid } from './units.js';
 
 const LASSO_TOOLS = new Set([
@@ -40,6 +47,10 @@ export class SatelliteView {
     this.currentTool = 'select';
     this.selected = null;
     this.displayUnit = 'ft';
+    this.orthoSnap = true;
+    this.activeTileUrlTemplate =
+      'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+    this.activeTileMaxNativeZoom = 19;
   }
 
   init() {
@@ -200,12 +211,58 @@ export class SatelliteView {
 
     if (!nextLayer) return false;
 
+    // Track active tile URL template for the Floor Plan semi-transparent Satellite Underlay
+    const staticTemplates = {
+      esri_clarity: [
+        'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        19,
+      ],
+      esri_clarity_labels: [
+        'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        19,
+      ],
+      esri_sat: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        19,
+      ],
+      esri_hybrid: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        19,
+      ],
+      usgs_imagery: [
+        'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}',
+        16,
+      ],
+      osm: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png', 19],
+      offline_only: [null, 19],
+    };
+    if (staticTemplates[key]) {
+      this.activeTileUrlTemplate = staticTemplates[key][0];
+      this.activeTileMaxNativeZoom = staticTemplates[key][1];
+    } else if (nextLayer._url) {
+      this.activeTileUrlTemplate = nextLayer._url;
+      this.activeTileMaxNativeZoom = nextLayer.options?.maxNativeZoom || 19;
+    }
+
     if (this.activeBaseLayer && this.map.hasLayer(this.activeBaseLayer)) {
       this.map.removeLayer(this.activeBaseLayer);
     }
     this.activeBaseLayer = nextLayer.addTo(this.map);
     this.currentBasemap = key;
     return true;
+  }
+
+  getActiveTileConfig() {
+    return {
+      urlTemplate: this.activeTileUrlTemplate,
+      maxNativeZoom: this.activeTileMaxNativeZoom,
+    };
+  }
+
+  setOrthoSnap(enabled) {
+    this.orthoSnap = Boolean(enabled);
+    this._renderDraft();
+    this._updateFloatingBar();
   }
 
   setTool(tool) {
@@ -429,14 +486,24 @@ export class SatelliteView {
 
       if (isSelected && this.currentTool === 'select') {
         this._renderVertexHandles(bldg.footprint_gps, (idx, latlng) => {
+          const oldLocal = (bldg.footprint_local || []).map((p) => ({ ...p }));
           bldg.footprint_gps[idx] = {
             lat: Number(latlng.lat.toFixed(8)),
             lng: Number(latlng.lng.toFixed(8)),
           };
-          const frame = computeBuildingFrame(bldg.footprint_gps, bldg.rotation_deg);
-          bldg.origin_gps = frame.origin_gps;
-          bldg.footprint_local = frame.footprint_local;
+          if (bldg.origin_gps) {
+            bldg.footprint_local = bldg.footprint_gps.map((p) =>
+              gpsToLocal(p, bldg.origin_gps, bldg.rotation_deg || 0)
+            );
+          } else {
+            const frame = computeBuildingFrame(bldg.footprint_gps, bldg.rotation_deg);
+            bldg.origin_gps = frame.origin_gps;
+            bldg.footprint_local = frame.footprint_local;
+          }
           this.cb.onDocMutated(true);
+          if (this.cb.onFootprintAdjusted) {
+            this.cb.onFootprintAdjusted(bldg, oldLocal);
+          }
         });
       }
     }
@@ -508,8 +575,9 @@ export class SatelliteView {
           ${bldg.has_interior ? 'Edit Floor Plans →' : 'Create / Edit Floor Plans →'}
         </button>
         <div class="bldg-menu-row">
+          <button type="button" class="btn btn-sm" style="flex:1" data-act="square-90">Square 90°</button>
           <button type="button" class="btn btn-sm" style="flex:1" data-act="toggle-exterior">
-            ${bldg.has_interior ? 'Mark Exterior-Only' : 'Keep Exterior-Only'}
+            ${bldg.has_interior ? 'Exterior Only' : 'Keep Exterior'}
           </button>
           <button type="button" class="btn btn-danger btn-sm" data-act="delete">Delete</button>
         </div>
@@ -520,6 +588,22 @@ export class SatelliteView {
       ev.stopPropagation();
       this.map.closePopup();
       this.cb.onOpenBuilding(bldg.id);
+    });
+
+    wrap.querySelector('[data-act="square-90"]').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.map.closePopup();
+      const oldLocal = (bldg.footprint_local || []).map((p) => ({ ...p }));
+      const frame = computeBuildingFrame(bldg.footprint_gps);
+      bldg.origin_gps = frame.origin_gps;
+      bldg.rotation_deg = frame.rotation_deg;
+      bldg.footprint_local = squareLocalPolygon90(frame.footprint_local);
+      bldg.footprint_gps = localPolygonToGps(bldg.footprint_local, bldg.origin_gps, bldg.rotation_deg);
+      this.cb.onDocMutated(true);
+      this.cb.onToast(`Squared ${bldg.name} corners to 90°.`);
+      if (this.cb.onFootprintAdjusted) {
+        this.cb.onFootprintAdjusted(bldg, oldLocal);
+      }
     });
 
     wrap.querySelector('[data-act="toggle-exterior"]').addEventListener('click', (ev) => {
@@ -567,6 +651,16 @@ export class SatelliteView {
     });
   }
 
+  _resolveDraftPoint(latlng, shiftKey = false) {
+    const raw = { lat: Number(latlng.lat.toFixed(8)), lng: Number(latlng.lng.toFixed(8)) };
+    const useOrtho =
+      this.currentTool === 'lasso_building' ? this.orthoSnap !== shiftKey : shiftKey;
+    if (useOrtho && this.draftPoints.length >= 2) {
+      return snapOrthoLatLng(this.draftPoints, raw);
+    }
+    return raw;
+  }
+
   _onMapClick(e) {
     if (!this.currentDoc) return;
     const { lat, lng } = e.latlng;
@@ -594,10 +688,8 @@ export class SatelliteView {
       }
     }
 
-    this.draftPoints.push({
-      lat: Number(lat.toFixed(8)),
-      lng: Number(lng.toFixed(8)),
-    });
+    const pt = this._resolveDraftPoint(e.latlng, Boolean(e.originalEvent?.shiftKey));
+    this.draftPoints.push(pt);
     this._renderDraft();
     this._updateFloatingBar();
   }
@@ -610,7 +702,7 @@ export class SatelliteView {
   }
 
   _onMouseMove(e) {
-    this.hoverLatLng = { lat: e.latlng.lat, lng: e.latlng.lng };
+    this.hoverLatLng = this._resolveDraftPoint(e.latlng, Boolean(e.originalEvent?.shiftKey));
     this.cb.onCoordsHover(`${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`);
     if (LASSO_TOOLS.has(this.currentTool) && this.draftPoints.length > 0) {
       this._renderDraft();
